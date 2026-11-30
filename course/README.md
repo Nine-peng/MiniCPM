@@ -22,7 +22,7 @@ course/
 4. 先实现单请求基线及正确性检查，再分别推进量化、缓存和批处理。
 5. 每次实验记录核心 commit、配置校验值、完整命令、环境及原始重复样本，归档至[资料仓库](https://github.com/Nine-peng/minicpm-course-docs)。
 
-本组 A 负责量化与质量，B 负责缓存和批处理，C 负责基准测量、统计及报告整合。所有人各自提交代码、日志和章节，实际贡献以证据为准。
+本组 A 彭丽诚（组长）负责共享加载、量化与集成协调，B 童晓涵负责缓存、批处理与联合推理，C 张抒唱负责统一评测、统计和报告。推荐主线为 MiniCPM5-1B + Transformers/PyTorch + bitsandbytes，待 M0 验证；B 直接复用 A 的加载对象，C 用公共驱动测量单项与 E06 联合配置。所有人各自提交代码、日志和章节，实际贡献以证据为准。详见[修订选型与分工](https://github.com/Nine-peng/minicpm-course-docs/blob/main/docs/selection-and-assignments.md)。
 
 ## 边界与复现
 
