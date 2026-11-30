@@ -16,7 +16,7 @@ course/
 
 ## 开始工作
 
-1. 先阅读[统一实验方案](https://github.com/Nine-peng/minicpm-course-docs/blob/main/docs/experiment-plan.md)与[环境记录表](https://github.com/Nine-peng/minicpm-course-docs/blob/main/docs/environment.md)。本组统一使用 `local-laptop-01`（Ryzen AI 7 H 350、约 32 GB RAM、RTX 5060 Laptop GPU 约 8 GiB 专用显存）。
+1. 先阅读[统一实验方案](https://github.com/Nine-peng/minicpm-course-docs/blob/main/docs/experiment-plan.md)。本组各自在自己的机器完成实验，每组优化前后必须在同机、相同控制条件下测量，报告按机器分组。`local-laptop-01` 是[已登记机器](https://github.com/Nine-peng/minicpm-course-docs/blob/main/docs/environment.md)之一；其他机器使用[环境模板](https://github.com/Nine-peng/minicpm-course-docs/blob/main/templates/environment.md)登记，不跨机器混算收益。组合优化需在一台机器上另测基线与组合结果。
 2. 按实际硬件选定模型完整 ID/revision，核验许可及后端兼容性。初步提出的 0.5B/1B、4-bit/8-bit 均为待验证选项。
 3. 复制 [配置模板](configs/experiment.example.json)，填写空值并记录依赖版本。模板不是现成运行配置。
 4. 先实现单请求基线及正确性检查，再分别推进量化、缓存和批处理。
