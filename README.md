@@ -1,3 +1,5 @@
+> **COA course project:** [课程实验入口 / Course workspace](course/README.md) · [资料与报告 / Project docs](https://github.com/Nine-peng/minicpm-course-docs). Status: scaffolding; no benchmark results yet.
+
 <div align="center">
 <img src="./assets/minicpm_logo.png" width="500em" ></img> 
 </div>

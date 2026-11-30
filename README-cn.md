@@ -1,3 +1,5 @@
+> **计算机组成原理课程项目：** [课程实验入口](course/README.md) · [资料与报告仓库](https://github.com/Nine-peng/minicpm-course-docs)。当前仅完成结构初始化，尚无性能实测结果。
+
 <div align="center">
 <img src="./assets/minicpm_logo.png" width="500em" ></img> 
 </div>

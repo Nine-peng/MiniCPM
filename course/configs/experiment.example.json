@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "status": "template_not_runnable",
+  "experiment_id": "E00",
+  "machine_id": null,
+  "model": {
+    "id": null,
+    "revision": null,
+    "tokenizer_revision": null,
+    "chat_template": null,
+    "source_id": "model"
+  },
+  "backend": {
+    "name": null,
+    "version_or_commit": null,
+    "device": null,
+    "cpu_threads": null,
+    "gpu_offload": null
+  },
+  "inference": {
+    "weight_format": null,
+    "quantization_method": null,
+    "kv_cache_enabled": true,
+    "kv_cache_format": null,
+    "batch_size": 1,
+    "max_new_tokens": 128,
+    "do_sample": false,
+    "seed": 42,
+    "stop_policy": null
+  },
+  "workload": {
+    "path_from_repo_root": "course/benchmarks/prompts.smoke.jsonl",
+    "purpose": "smoke_only",
+    "target_input_tokens": null,
+    "truncation_policy": null
+  },
+  "measurement": {
+    "warmup_runs": 2,
+    "repeat_runs": 5,
+    "exclude_model_load": true,
+    "timing_boundary": null,
+    "memory_sampling_interval_ms": null
+  },
+  "output_dir_from_repo_root": "course/results"
+}
