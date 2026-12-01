@@ -1,6 +1,6 @@
 # MiniCPM 端侧推理优化 · 课程实验
 
-本目录用于计算机组成原理课程项目，保留仓库上游实现和说明。当前只提供目录与配置模板，尚未安装实验依赖、选择模型或实现推理基准。
+本目录用于计算机组成原理课程项目，保留仓库上游实现和说明。当前已完成 A 的 M0 环境准备和 GPU 运算检查，模型候选及 revision 已登记；FP16 统一加载器及三条短生成已验证，量化加载和正式推理基准待实现。安装与环境检查见 [environment-setup.md](environment-setup.md)。
 
 ## 目录
 
@@ -16,7 +16,7 @@ course/
 
 ## 开始工作
 
-1. 先阅读[统一实验方案](https://github.com/Nine-peng/minicpm-course-docs/blob/main/docs/experiment-plan.md)。本组各自在自己的机器完成实验，每组优化前后必须在同机、相同控制条件下测量，报告按机器分组。`local-laptop-01` 是[已登记机器](https://github.com/Nine-peng/minicpm-course-docs/blob/main/docs/environment.md)之一；其他机器使用[环境模板](https://github.com/Nine-peng/minicpm-course-docs/blob/main/templates/environment.md)登记，不跨机器混算收益。组合优化需在一台机器上另测基线与组合结果。
+1. 先阅读[统一实验方案](https://github.com/Nine-peng/minicpm-course-docs/blob/main/docs/experiment-plan.md)。本组各自在自己的机器完成实验，每组优化前后必须在同机、相同控制条件下测量，报告按机器分组。`local-laptop-01` 是[已登记机器](https://github.com/Nine-peng/minicpm-course-docs/blob/main/docs/environment-A.md)之一；其他机器使用[环境模板](https://github.com/Nine-peng/minicpm-course-docs/blob/main/templates/environment.md)登记，不跨机器混算收益。组合优化需在一台机器上另测基线与组合结果。
 2. 按实际硬件选定模型完整 ID/revision，核验许可及后端兼容性。初步提出的 0.5B/1B、4-bit/8-bit 均为待验证选项。
 3. 复制 [配置模板](configs/experiment.example.json)，填写空值并记录依赖版本。模板不是现成运行配置。
 4. 先实现单请求基线及正确性检查，再分别推进量化、缓存和批处理。
@@ -26,7 +26,7 @@ course/
 
 ## 边界与复现
 
-- 当前不提供猜测性的安装版本或运行命令；模型和后端冻结后补齐脚本及依赖锁定。
+- 已验证的环境安装命令及精确依赖见 [environment-setup.md](environment-setup.md)；FP16 运行与 B 接入见 [fp16-handoff.md](fp16-handoff.md)，完整选型尚未冻结。
 - INT4/INT8 需落实到具体量化算法、格式、权重来源和校准方法；跨后端结果单独分组。
 - 开关现有 KV Cache 用于机制对照；自研优化需相对默认开启缓存的基线证明效果。
 - `benchmarks/prompts.smoke.jsonl` 是自编冒烟输入，只用于加载/输出检查，不用于宣称质量得分。

@@ -1,6 +1,8 @@
 # Override the upstream scripts/ ignore for this course workspace
 !scripts/
 !scripts/**
+__pycache__/
+*.py[cod]
 results/*
 !results/.gitkeep
 models/
