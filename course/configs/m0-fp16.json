@@ -1,0 +1,17 @@
+{
+  "phase": "M0",
+  "purpose": "smoke",
+  "machine_id": "local-laptop-01",
+  "model_id": "openbmb/MiniCPM5-1B",
+  "model_revision": "ac83f813ba7da263c51a9f3ec37c2072597e54af",
+  "tokenizer_revision": "ac83f813ba7da263c51a9f3ec37c2072597e54af",
+  "precision": "fp16",
+  "device": "cuda:0",
+  "use_cache": true,
+  "batch_size": 1,
+  "max_new_tokens": 32,
+  "do_sample": false,
+  "enable_thinking": false,
+  "seed": 42,
+  "prompts_path": "course/benchmarks/prompts.smoke.jsonl"
+}
