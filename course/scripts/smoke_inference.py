@@ -19,6 +19,8 @@ import argparse
 import importlib
 import json
 import sys
+import subprocess
+import hashlib
 from pathlib import Path
 
 from course.src.inference import Request, run_inference
@@ -46,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="M0-B cache/batch smoke check")
     parser.add_argument("--prompts", default="course/benchmarks/prompts.smoke.jsonl")
     parser.add_argument("--loader", default="course.src.model_loader:load_model")
+    parser.add_argument("--config", default="course/configs/m0-fp16.json")
     parser.add_argument("--precisions", default="fp16,int8,nf4")
     parser.add_argument("--cache", default="on,off")
     parser.add_argument("--batch", default="1,2")
@@ -78,6 +81,13 @@ def main(argv: list[str] | None = None) -> int:
     load_model = get_loader(args.loader)
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if out_path.exists():
+        raise FileExistsError(f"Refusing to overwrite or append to existing evidence: {out_path}")
+    base_config = json.loads(Path(args.config).read_text(encoding="utf-8-sig"))
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    worktree = subprocess.check_output(["git", "status", "--short"], text=True).strip()
+    print(f"core_commit={commit}\nworktree={worktree!r}\nargv={sys.argv!r}")
+    loaded_precision = None
 
     rows = []
     for precision, cache, batch in combos:
@@ -85,18 +95,39 @@ def main(argv: list[str] | None = None) -> int:
         if cache == "off" and batch == 2:
             print(f"skip  precision={precision} cache=off batch=2 (M0 不要求)")
             continue
-        model, tokenizer, meta = load_model({"precision": precision})
-        reqs = prompts[:batch]
+        if precision != loaded_precision:
+            if loaded_precision is not None:
+                del model, tokenizer
+                import gc
+                import torch
+                gc.collect()
+                torch.cuda.empty_cache()
+            model_config = {**base_config, "precision": precision}
+            model, tokenizer, meta = load_model(model_config)
+            loaded_precision = precision
+        reqs = prompts if batch == 1 else prompts[:2]
         payload = run_inference(
             model,
             tokenizer,
             reqs,
-            config={"max_new_tokens": args.max_new_tokens, "precision": precision},
+            config={"max_new_tokens": args.max_new_tokens, "precision": precision,
+                    "use_chat_template": True},
             cache_enabled=(cache == "on"),
             batch_size=batch,
         )
-        ok = all(r.status == "ok" for r in payload["results"])
+        ok = (all(r.status == "ok" for r in payload["results"])
+              and not payload["warnings"]
+              and [r.request_id for r in payload["results"]] == [r.request_id for r in reqs])
+        if batch == 2:
+            ok = ok and any(x["padding_tokens"] > 0 for x in payload["batch_checks"])
         row = {
+            "phase": "M0", "purpose": "smoke", "machine_id": "local-laptop-01",
+            "implemented_by": "B 童晓涵", "executed_by": "A 彭丽诚",
+            "adapted_by": "A (Codex assisted)", "core_commit": commit,
+            "worktree_status": worktree, "model_config": model_config,
+            "config_sha256": hashlib.sha256(Path(args.config).read_bytes()).hexdigest(),
+            "generation_config": payload["config"],
+            "batch_checks": payload["batch_checks"],
             "precision": precision,
             "cache": cache,
             "batch": batch,

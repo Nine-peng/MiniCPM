@@ -67,7 +67,7 @@ def _normalize_requests(requests: Iterable[Any]) -> list[Request]:
             req = item
         elif isinstance(item, dict):
             req = Request(
-                request_id=str(item.get("request_id") or item.get("id")),
+                request_id=str(item.get("request_id") or item.get("id") or ""),
                 prompt=str(item["prompt"]),
                 max_new_tokens=item.get("max_new_tokens"),
             )
@@ -99,10 +99,12 @@ def _encode(tokenizer: Any, texts: Sequence[str], use_chat_template: bool) -> di
                 [{"role": "user", "content": t}],
                 tokenize=False,
                 add_generation_prompt=True,
+                enable_thinking=False,
             )
             for t in texts
         ]
-    return tokenizer(list(texts), return_tensors="pt", padding=True, truncation=False)
+    return tokenizer(list(texts), return_tensors="pt", padding=True, truncation=False,
+                     add_special_tokens=not use_chat_template)
 
 
 def _generate(model: Any, inputs: dict[str, Any], max_new_tokens: int, cache_enabled: bool):
@@ -144,7 +146,9 @@ def run_inference(
     """
     config = dict(config or {})
     max_new_tokens = int(config.get("max_new_tokens", 32))
-    use_chat_template = bool(config.get("use_chat_template", False))
+    use_chat_template = bool(config.get("use_chat_template", True))
+    if use_chat_template and not getattr(tokenizer, "chat_template", None):
+        raise ValueError("chat template required for M0 non-thinking generation")
     if batch_size < 1:
         raise ValueError("batch_size 必须 >= 1")
 
@@ -152,6 +156,7 @@ def run_inference(
     _prepare_tokenizer(tokenizer)
     warnings: list[str] = []
     results: dict[str, Result] = {}
+    batch_checks: list[dict[str, Any]] = []
 
     for start in range(0, len(reqs), batch_size):
         chunk = reqs[start : start + batch_size]
@@ -159,13 +164,28 @@ def run_inference(
         started = time.perf_counter()
         try:
             inputs = _encode(tokenizer, texts, use_chat_template)
+            inputs = inputs.to(model.device)
             input_len = int(inputs["input_ids"].shape[1])
-            output, warn = _generate(
-                model,
-                inputs,
-                max_new_tokens=max(r.max_new_tokens or max_new_tokens for r in chunk),
-                cache_enabled=cache_enabled,
-            )
+            limits = {r.max_new_tokens or max_new_tokens for r in chunk}
+            if len(limits) != 1:
+                raise ValueError("M0 requires equal max_new_tokens within each batch")
+            limit = limits.pop()
+            batch_checks.append({
+                "request_ids": [r.request_id for r in chunk],
+                "padding_side": tokenizer.padding_side,
+                "input_device": str(inputs["input_ids"].device),
+                "input_shape": list(inputs["input_ids"].shape),
+                "attention_mask": inputs["attention_mask"].tolist(),
+                "padding_tokens": int((inputs["attention_mask"] == 0).sum().item()),
+                "use_cache_passed": cache_enabled,
+            })
+            import torch
+            with torch.inference_mode():
+                output, warn = _generate(
+                    model, inputs, max_new_tokens=limit, cache_enabled=cache_enabled,
+                )
+            if output.shape[0] != len(chunk):
+                raise RuntimeError("Output count differs from request count")
             if warn:
                 warnings.append(warn)
             elapsed_ms = (time.perf_counter() - started) * 1000
@@ -174,15 +194,24 @@ def run_inference(
             prompts_tokens = inputs["attention_mask"].sum(dim=1).tolist()
             for idx, req in enumerate(chunk):
                 generated = new_ids[idx]
+                eos = getattr(model.generation_config, "eos_token_id", None)
+                eos = [eos] if isinstance(eos, int) else list(eos or [])
+                if not eos and tokenizer.eos_token_id is not None:
+                    eos = [tokenizer.eos_token_id]
+                ids = generated.tolist()
+                eos_index = next((i for i, token in enumerate(ids) if token in eos), None)
+                if eos_index is not None:
+                    generated = generated[:eos_index + 1]
+                    finish_reason = "eos"
+                else:
+                    finish_reason = "max_new_tokens" if len(ids) >= limit else "unknown"
                 results[req.request_id] = Result(
                     request_id=req.request_id,
-                    status="ok",
+                    status="ok" if tokenizer.decode(generated, skip_special_tokens=True).strip() else "error",
                     text=tokenizer.decode(generated, skip_special_tokens=True),
                     prompt_tokens=int(prompts_tokens[idx]),
                     generated_tokens=int(generated.shape[0]),
-                    finish_reason="max_new_tokens"
-                    if generated.shape[0] >= (req.max_new_tokens or max_new_tokens)
-                    else "eos",
+                    finish_reason=finish_reason,
                     elapsed_ms=elapsed_ms,
                 )
         except Exception as exc:  # 单批失败不影响其他批
@@ -211,5 +240,6 @@ def run_inference(
         "cache_enabled": cache_enabled,
         "batch_size": batch_size,
         "warnings": warnings,
+        "batch_checks": batch_checks,
         "results": ordered,
     }
