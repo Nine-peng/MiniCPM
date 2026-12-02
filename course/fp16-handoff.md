@@ -54,3 +54,15 @@ model, tokenizer, metadata = load_model(config)
 - passed 表示执行成功且答案非空，不等于质量正确或性能达标。
 - 原始记录在资料仓库 `logs/m0-a-evidence/m0-fp16-20261201-204723/`，汇总见 `logs/M0-A-loader.md`。运行时是起点 HEAD 加未提交文件，归档源文件及 SHA256 可核验对应实现。
 - 本次不要求重跑性能实验；B 接入后需独立验证自己的推理入口。C 按组内分工审阅 A，整体 M0 仍待三种精度及组合验证。
+
+## 2026-12-02 更新：三种精度入口
+
+load_model(config) 现已支持 fp16/int8/nf4，返回接口不变。新增 m0-int8.json、m0-nf4.json；INT8 固定 threshold=6、无 CPU offload，NF4 固定 FP16 计算、无双重量化。实际量化模块、非量化模块与单 token Cache dtype 探测写入 metadata，不靠配置名推断成功。
+
+九组实测与 B 脚本在 test/m0-b-local-validation 分支，执行 commit 429527cd6a19521336b51d4bece847f307e4cd9b，包含此前 3360671。B 可把本分支的 loader/configs 合入自己的分支，然后执行：
+
+```powershell
+..\.venv-m0\Scripts\python.exe -X utf8 -u -m course.scripts.smoke_inference --precisions fp16,int8,nf4 --out logs/m0-b-smoke-2.jsonl
+```
+
+该命令依赖 B 的 smoke_inference.py；A 的本分支不包含 B 的文件。也可在验证分支复现。输出文件必须不存在。三种精度各三组通过；同精度缓存开关、单条/批量共同请求输出一致。九组原始证据见资料仓库 logs/m0-ab-nine-configs/20261202/；本页早前“仅 FP16”描述为历史交接状态，整体 M0 仍需评审。

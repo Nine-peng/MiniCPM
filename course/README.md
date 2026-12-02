@@ -1,6 +1,6 @@
 # MiniCPM 端侧推理优化 · 课程实验
 
-本目录用于计算机组成原理课程项目，保留仓库上游实现和说明。当前已完成 A 的 M0 环境准备和 GPU 运算检查，模型候选及 revision 已登记；FP16 统一加载器及三条短生成已验证，量化加载和正式推理基准待实现。安装与环境检查见 [environment-setup.md](environment-setup.md)。
+本目录用于计算机组成原理课程项目，保留仓库上游实现和说明。当前已完成 A 的 M0 环境准备和 GPU 运算检查，模型候选及 revision 已登记；FP16/INT8/NF4 统一加载器和九组短生成/缓存/批处理已验证，整体 M0 待评审，正式推理基准待实现。安装与环境检查见 [environment-setup.md](environment-setup.md)。
 
 ## 目录
 
