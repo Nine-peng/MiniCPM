@@ -48,3 +48,11 @@ New-Item -ItemType Directory -Force $env:TEMP | Out-Null
 2. 在最终依赖冻结后做一次独立环境安装复现，保留现有环境；不因进入 M1 就升级依赖。
 3. 使用统一驱动做一次 validation，核验输入、生成、事件和保存；修复后才开始正式 E00。
 4. 正式运行前记录当次电源/负载/线程和完整 commit；准备阶段快照不能替代实验环境记录。
+
+## 2026-12-04 集成补充
+
+准备分支现已接入 B 的已测适配版 inference.py/smoke_inference.py（来源 429527c）及 C 的 validate_records.py/test_validate_records.py（来源 c7abb956）。B 的远端 de13e12 仍是较早代码，不能覆盖已测适配。A 新增 normalize_m0_evidence.py 完成归档格式转换，不执行模型。
+
+九组真实证据按实际批次转换后 21/21 通过 C 的字段及日志路径校验，24 条请求完整保留。C 的程序仅接受 M0、32-token 冒烟配置；M1 正式测量入口与 token 事件仍待 B/C 提供。本次只做字段接口衔接，不宣称完成 M1 运行联调。
+
+后续全组共用一次 M1 validation。新环境安装验证与另一成员独立复现合并安排；只有接口/行为变化、异常或缺少证据时才增加针对性检查。
