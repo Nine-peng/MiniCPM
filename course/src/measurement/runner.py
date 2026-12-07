@@ -1,0 +1,124 @@
+"""Measure one synchronized B call per request in the E00 batch=1 path."""
+import json
+import random
+import threading
+import time
+from datetime import datetime, timezone
+from importlib.metadata import version
+from uuid import uuid4
+
+from .contract import read_config
+
+MIB = 1024 ** 2
+
+
+def measure(call, torch, process, device, interval):
+    torch.cuda.synchronize(device)
+    torch.cuda.reset_peak_memory_stats(device)
+    rss = [process.memory_info().rss]
+    stop = threading.Event()
+
+    def sample():
+        while not stop.wait(interval):
+            rss.append(process.memory_info().rss)
+
+    sampler = threading.Thread(target=sample, daemon=True)
+    sampler.start()
+    started = time.perf_counter()
+    result, error = None, None
+    try:
+        result = call()
+        torch.cuda.synchronize(device)
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+    finally:
+        elapsed = (time.perf_counter() - started) * 1000
+        stop.set()
+        sampler.join()
+    rss.append(process.memory_info().rss)
+    return result, error, dict(
+        call_wall_ms=elapsed,
+        peak_rss_mib=max(rss) / MIB,
+        peak_cuda_allocated_mib=torch.cuda.max_memory_allocated(device) / MIB,
+        peak_cuda_reserved_mib=torch.cuda.max_memory_reserved(device) / MIB,
+    )
+
+
+def run(config_path, output_path):
+    cfg, config_hash, prompts = read_config(config_path)
+    import psutil
+    import torch
+    from course.src.inference import Request, run_inference
+    from course.src.model_loader import load_model
+
+    torch.set_num_threads(cfg["torch_threads"])
+    random.seed(cfg["seed"])
+    torch.manual_seed(cfg["seed"])
+    device = torch.device(cfg["device"])
+    common = dict(
+        run_id=uuid4().hex, phase="M1", experiment_id="E00", synthetic=False,
+        config=cfg, config_sha256=config_hash, evidence_path=str(output_path.resolve()),
+        started_utc=datetime.now(timezone.utc).isoformat(),
+        versions={name: version(name) for name in ("torch", "transformers", "psutil")},
+    )
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    failures = 0
+    with output_path.open("x", encoding="utf-8", newline="\n") as stream:
+        def write(**row):
+            stream.write(json.dumps(common | row, ensure_ascii=False, allow_nan=False) + "\n")
+            stream.flush()
+
+        started = time.perf_counter()
+        try:
+            model, tokenizer, metadata = load_model(cfg)
+            common["gpu_name"] = torch.cuda.get_device_name(device)
+        except Exception as exc:
+            write(kind="load", status="error", error=f"{type(exc).__name__}: {exc}")
+            return 1
+        write(kind="load", status="ok", metadata=metadata,
+              load_wall_ms=(time.perf_counter() - started) * 1000)
+        for purpose, rounds in (("warmup", cfg["warmup_runs"]),
+                                (cfg["purpose"], cfg["repeat_runs"])):
+            for repeat in range(1, rounds + 1):
+                for item in prompts:
+                    request = Request(item["request_id"], item["prompt"])
+                    try:
+                        response, error, metrics = measure(
+                            lambda: run_inference(model, tokenizer, [request],
+                                                  cfg | {"use_chat_template": True},
+                                                  cache_enabled=cfg["use_cache"],
+                                                  batch_size=cfg["batch_size"]),
+                            torch, psutil.Process(), device, cfg["rss_sampling_interval_ms"] / 1000,
+                        )
+                    except Exception as exc:
+                        response, error, metrics = None, f"{type(exc).__name__}: {exc}", {}
+                    result = None
+                    if response is not None:
+                        results = response["results"]
+                        if len(results) != 1 or results[0].request_id != request.request_id:
+                            error = "B returned a mismatched request_id or result count"
+                        else:
+                            result = results[0]
+                            if result.status != "ok" or not result.text.strip() or result.generated_tokens < 1:
+                                error = result.error or f"B returned {result.status} or empty output"
+                        if response["warnings"]:
+                            error = "; ".join(filter(None, [error, *response["warnings"]]))
+                    status = "error" if error else "ok"
+                    failures += bool(error)
+                    quality = purpose == "quality"
+                    write(kind="request", purpose=purpose, repeat=repeat, request_id=request.request_id,
+                          status=status, error=error, text=result.text if result else None,
+                          prompt_tokens=result.prompt_tokens if result else None,
+                          generated_tokens=result.generated_tokens if result else None,
+                          finish_reason=result.finish_reason if result else None,
+                          ttft_ms=None, decode_tokens_per_s=None,
+                          token_timing_reason="B exposes no token events",
+                          request_latency_ms=None,
+                          batch_tokens_per_s=(result.generated_tokens * 1000 / metrics["call_wall_ms"]
+                                              if status == "ok" else None),
+                          answer=item["answer"] if quality else None,
+                          score=(int(result.text.strip() == item["answer"].strip())
+                                 if quality and status == "ok" else None), **metrics)
+        write(kind="complete", status="error" if failures else "ok", failures=failures,
+              request_ids=[item["request_id"] for item in prompts])
+    return int(bool(failures))
