@@ -1,23 +1,28 @@
 """M1 统一推理入口（B 模块：默认缓存、单请求基线、生成事件与停止行为）。
 
-接口约定见资料仓库 docs/selection-and-assignments.md 与 docs/m1-tasks.md 第 3 节：
+接口约定见 docs/selection-and-assignments.md 与 docs/m1-tasks.md 第 3 节：
 
     load_model(config) -> model, tokenizer, meta          # A 负责
     run_inference(model, tokenizer, requests, config,
                   cache_enabled=..., batch_size=...)       # B 负责
 
 M1 默认路径：use_cache=True、batch_size=1、确定性生成（do_sample=False、非思考模板）。
-事件接口：为每个生成的 token 记录时间戳（logits_processor 回调），供 C 计算 TTFT 与
-解码吞吐；事件回调只读、不改 scores，因此不改变生成结果。
 
-计时口径（与 C 约定）：
-  - call_started    进入 run_inference 的时刻（含分词，不含模型加载）
-  - tokenize_ms     编码耗时
-  - ttft_ms         首个生成 token 被选定的时刻 - call_started
-  - request_latency 最后一个生成 token 被选定的时刻 - call_started
-  - decode_tokens_per_s = (生成 token 数 - 1) * 1000 / (末 token - 首 token)
-  - 生成 token 数包含终止 token（EOS），不包含输入和 EOS 之后的批量补齐
-  - 无可靠事件时 ttft/latency/decode 为 None，event_source="none"，不伪造数值
+事件实现（2026-12-08 修订，回应 A 的审阅）：
+  - 用 StoppingCriteria 记录事件：它在 token 已写入 input_ids 之后被调用，
+    即“该 token 已选定”，而不是 logits_processor 的“选 token 之前”。
+  - GPU 上用 CUDA Event 计时：每步只 record 一个 event（微秒级、不阻塞），
+    生成结束后同步一次，再用 elapsed_time 反算，避免逐步 synchronize 的停顿。
+  - 无法用 CUDA Event 时退回 CPU 时钟，event_source 明确标为
+    cpu_clock_unsynchronized，且不把它当正式 TTFT/解码吞吐。
+  - 关闭事件时不装回调，三项指标为 None，event_source="none"。
+
+计时口径（需 C 确认）：
+  - ttft_ms：首个生成 token 选定完成（GPU 侧）− 输入已就绪（含 prefill，不含分词）
+  - request_latency_ms：末个生成 token 选定完成 − 输入已就绪
+  - decode_tokens_per_s = (生成数 - 1) * 1000 / (末 - 首)，单 token 为 None
+  - 生成数包含终止 EOS，不含输入与 EOS 之后的批量补齐
+  - 模型加载、分词、C 的调用前开销都不计入；tokenize_ms 单独给出
 """
 
 from __future__ import annotations
@@ -27,8 +32,7 @@ import traceback
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Sequence
 
-# 不在模块顶部 import torch/transformers：加载器与推理对象由 A 提供，
-# 事件回调使用鸭子类型，便于在没有 GPU 依赖的机器上做静态检查与单元测试。
+# 不在模块顶部 import torch/transformers：由 A 提供对象，测试用假模型。
 
 
 @dataclass
@@ -40,10 +44,9 @@ class Request:
 
 @dataclass
 class TokenEvent:
-    """一个生成 token 的选定时刻，index 从 0 开始。"""
-
     index: int
     time_ms: float
+    token_id: int | None = None
 
 
 @dataclass
@@ -53,32 +56,76 @@ class Result:
     text: str = ""
     prompt_tokens: int = 0
     generated_tokens: int = 0
-    finish_reason: str = ""  # 兼容字段，等同 stop_reason
-    stop_reason: str = ""  # "eos" | "max_new_tokens" | "empty" | "error" | "unknown"
+    finish_reason: str = ""
+    stop_reason: str = ""  # eos | max_new_tokens | empty | error | unknown
     error: str = ""
     elapsed_ms: float = 0.0  # 诊断用，不是正式计时来源
     ttft_ms: float | None = None
     request_latency_ms: float | None = None
     decode_tokens_per_s: float | None = None
-    event_source: str = "none"  # "logits_processor" | "none"
+    event_source: str = "none"  # cuda_event | cpu_clock_unsynchronized | none
     token_events: list[TokenEvent] = field(default_factory=list)
     tokenize_ms: float = 0.0
 
 
-class TokenEventRecorder:
-    """按解码步记录时间戳。只读 scores，不改变采样结果。"""
+class _StopRecorder:
+    """StoppingCriteria：每步在 token 写入后记录时点，返回 False 不提前停止。
 
-    source = "logits_processor"
+    cuda 模式记录 CUDA Event；cpu 模式记录 perf_counter。两者都不改 scores。
+    """
+
+    def __init__(self, torch_module: Any, device: Any, started: float, use_cuda: bool):
+        self._torch = torch_module
+        self._device = device
+        self._started = started
+        self.use_cuda = use_cuda
+        self.events: list[Any] = []
+        self.times_ms: list[float] = []
+        self.source = "cuda_event" if use_cuda else "cpu_clock_unsynchronized"
+
+    def start(self) -> None:
+        if self.use_cuda:
+            self._start_event = self._torch.cuda.Event(enable_timing=True)
+            self._start_event.record()
+
+    def __call__(self, input_ids, scores=None, **kwargs):
+        if self.use_cuda:
+            event = self._torch.cuda.Event(enable_timing=True)
+            event.record()
+            self.events.append(event)
+        else:
+            self.times_ms.append((time.perf_counter() - self._started) * 1000)
+        return False
+
+    def finish(self) -> tuple[list[float], float]:
+        """返回各步 GPU 侧毫秒与最终同步耗时；不在每步同步。"""
+        if not self.use_cuda:
+            return list(self.times_ms), 0.0
+        sync_started = time.perf_counter()
+        self._torch.cuda.synchronize(self._device)
+        sync_ms = (time.perf_counter() - sync_started) * 1000
+        return [self._start_event.elapsed_time(event) for event in self.events], sync_ms
+
+
+class _LogitsFallbackRecorder:
+    """最后手段：logits_processor 记录 CPU 时钟。标记为不可同步的观测。"""
+
+    source = "cpu_clock_unsynchronized"
+    use_cuda = False
 
     def __init__(self, started: float):
         self._started = started
-        self.events: list[TokenEvent] = []
+        self.times_ms: list[float] = []
 
-    def __call__(self, input_ids: Any, scores: Any) -> Any:
-        self.events.append(
-            TokenEvent(index=len(self.events), time_ms=(time.perf_counter() - self._started) * 1000)
-        )
+    def start(self) -> None:
+        pass
+
+    def __call__(self, input_ids, scores=None, **kwargs):
+        self.times_ms.append((time.perf_counter() - self._started) * 1000)
         return scores
+
+    def finish(self) -> tuple[list[float], float]:
+        return list(self.times_ms), 0.0
 
 
 def _normalize_requests(requests: Iterable[Any]) -> list[Request]:
@@ -142,33 +189,30 @@ def _eos_ids(model: Any, tokenizer: Any) -> list[int]:
 
 
 def _generate(model: Any, inputs: dict[str, Any], max_new_tokens: int, cache_enabled: bool,
-              recorder: TokenEventRecorder | None):
-    """调用 generate，并把 cache 开关与事件回调真的传进去。
-
-    后端不接受某个参数时逐项退回，并把退回情况写进 warnings；
-    绝不静默声称执行了目标配置。
-    """
+              recorder: Any, torch_module: Any):
+    """调用 generate；事件优先用 stopping_criteria，失败则退回 logits_processor。"""
     warnings: list[str] = []
-    kwargs: dict[str, Any] = {"max_new_tokens": max_new_tokens, "do_sample": False, "num_beams": 1}
+    base: dict[str, Any] = {"max_new_tokens": max_new_tokens, "do_sample": False, "num_beams": 1}
     if recorder is not None:
-        kwargs["logits_processor"] = [recorder]
-    while True:
+        recorder.start()
         try:
-            return model.generate(**inputs, use_cache=cache_enabled, **kwargs), warnings
+            output = model.generate(**inputs, use_cache=cache_enabled,
+                                    stopping_criteria=[recorder], **base)
+            return output, warnings, recorder, True
         except TypeError as exc:
             message = str(exc)
-            if "logits_processor" in kwargs and "logits_processor" in message:
-                kwargs.pop("logits_processor")
-                warnings.append(
-                    f"后端不接受 logits_processor，token 事件不可用：{message}"
-                )
-                continue
-            if "use_cache" in message:
-                kwargs.pop("use_cache", None)
-                warnings.append(f"后端不接受 use_cache 参数，cache={cache_enabled} 未生效：{message}")
-                # 不再带 use_cache 重试一次；若仍失败则抛出
-                return model.generate(**inputs, **kwargs), warnings
-            raise
+            if "stopping_criteria" not in message:
+                raise
+            warnings.append(
+                "后端不接受 stopping_criteria，事件退回 logits_processor CPU 时钟，"
+                f"不能当作正式 TTFT：{message}"
+            )
+            fallback = _LogitsFallbackRecorder(recorder._started)
+            output = model.generate(**inputs, use_cache=cache_enabled,
+                                    logits_processor=[fallback], **base)
+            return output, warnings, fallback, False
+    output = model.generate(**inputs, use_cache=cache_enabled, **base)
+    return output, warnings, None, False
 
 
 def run_inference(
@@ -180,42 +224,86 @@ def run_inference(
     cache_enabled: bool = True,
     batch_size: int = 1,
     capture_events: bool = True,
+    event_mode: str = "auto",
 ) -> dict[str, Any]:
     """执行生成并返回配置快照 + 每请求结果（含事件与停止原因）。
 
-    M1 默认路径：cache_enabled=True、batch_size=1、确定性生成。
-    capture_events=False 时 ttft/decode/latency 全部为 None，event_source="none"。
+    event_mode: auto（有 CUDA 用 CUDA Event，否则 CPU 时钟）/ cuda / cpu / off。
     """
     call_started = time.perf_counter()
     config = dict(config or {})
     max_new_tokens = int(config.get("max_new_tokens", 32))
     use_chat_template = bool(config.get("use_chat_template", True))
     capture = bool(config.get("capture_events", capture_events))
+    mode = str(config.get("event_mode", event_mode))
+    if mode not in ("auto", "cuda", "cpu", "off"):
+        raise ValueError(f"未知 event_mode: {mode}")
+    if mode == "off":
+        capture = False
     if use_chat_template and not getattr(tokenizer, "chat_template", None):
         raise ValueError("chat template required for M1 non-thinking generation")
     if batch_size < 1:
         raise ValueError("batch_size 必须 >= 1")
+
+    import torch
 
     reqs = _normalize_requests(requests)
     _prepare_tokenizer(tokenizer)
     warnings: list[str] = []
     results: dict[str, Result] = {}
     batch_checks: list[dict[str, Any]] = []
+    sync_total_ms = 0.0
+    actual_source = "none"
 
     for start in range(0, len(reqs), batch_size):
         chunk = reqs[start : start + batch_size]
-        texts = [r.prompt for r in chunk]
         limits = {r.max_new_tokens or max_new_tokens for r in chunk}
         if len(limits) != 1:
             raise ValueError("同一批次的 max_new_tokens 必须一致")
         limit = limits.pop()
-        recorder = TokenEventRecorder(call_started) if capture else None
         try:
             encode_started = time.perf_counter()
-            inputs = _encode(tokenizer, texts, use_chat_template)
+            inputs = _encode(tokenizer, texts := [r.prompt for r in chunk], use_chat_template)
             inputs = inputs.to(model.device)
             tokenize_ms = (time.perf_counter() - encode_started) * 1000
             input_len = int(inputs["input_ids"].shape[1])
+
+            use_cuda_events = False
+            if capture:
+                requested = mode
+                if requested == "auto":
+                    requested = "cuda" if getattr(model.device, "type", "cpu") == "cuda" else "cpu"
+                use_cuda_events = requested == "cuda" and torch.cuda.is_available()
+                if requested == "cuda" and not use_cuda_events:
+                    warnings.append("请求 CUDA 事件但 CUDA 不可用，退回 CPU 时钟")
+                if requested == "cpu":
+                    use_cuda_events = False
+
+            recorder = (
+                _StopRecorder(torch, getattr(model.device, "type", "cpu"),
+                              call_started, use_cuda_events)
+                if capture else None
+            )
+
+            with torch.inference_mode():
+                output, gen_warnings, used_recorder, accepted = _generate(
+                    model, inputs, limit, cache_enabled, recorder, torch
+                )
+            warnings.extend(gen_warnings)
+            if output.shape[0] != len(chunk):
+                raise RuntimeError("输出行数与请求数不一致")
+
+            times: list[float] = []
+            if used_recorder is not None:
+                times, sync_ms = used_recorder.finish()
+                sync_total_ms += sync_ms
+                actual_source = used_recorder.source
+            else:
+                actual_source = "none"
+
+            new_ids = output[:, input_len:]
+            eos = _eos_ids(model, tokenizer)
+            prompt_tokens = inputs["attention_mask"].sum(dim=1).tolist()
             batch_checks.append({
                 "request_ids": [r.request_id for r in chunk],
                 "padding_side": tokenizer.padding_side,
@@ -224,23 +312,16 @@ def run_inference(
                 "attention_mask": inputs["attention_mask"].tolist(),
                 "padding_tokens": int((inputs["attention_mask"] == 0).sum().item()),
                 "use_cache_passed": cache_enabled,
-                "capture_events": capture,
+                "event_source": actual_source,
+                "event_steps": len(times),
+                "generated_steps": int(new_ids.shape[1]),
+                "sync_ms": round(sync_ms if used_recorder is not None else 0.0, 3),
             })
-            import torch
+            if times and len(times) != new_ids.shape[1]:
+                warnings.append(
+                    f"事件步数 {len(times)} 与生成步数 {new_ids.shape[1]} 不一致"
+                )
 
-            with torch.inference_mode():
-                output, gen_warnings = _generate(model, inputs, limit, cache_enabled, recorder)
-            warnings.extend(gen_warnings)
-            if output.shape[0] != len(chunk):
-                raise RuntimeError("输出行数与请求数不一致")
-            events = recorder.events if recorder is not None else []
-            event_source = recorder.source if events else "none"
-            if recorder is not None and not events:
-                warnings.append("事件回调被后端跳过，无法给出 TTFT/解码吞吐")
-
-            new_ids = output[:, input_len:]
-            eos = _eos_ids(model, tokenizer)
-            prompt_tokens = inputs["attention_mask"].sum(dim=1).tolist()
             for idx, req in enumerate(chunk):
                 row_ids = new_ids[idx].tolist()
                 eos_index = next((i for i, token in enumerate(row_ids) if token in eos), None)
@@ -251,15 +332,18 @@ def run_inference(
                     stop_reason = "max_new_tokens"
                 else:
                     stop_reason = "unknown"
-                text = tokenizer.decode(torch.tensor(row_ids) if row_ids else [], skip_special_tokens=True) if row_ids else ""
                 if not row_ids:
                     stop_reason = "empty"
-                row_events = events[: len(row_ids)] if events and row_ids else []
-                ttft = row_events[0].time_ms if row_events else None
-                latency = row_events[-1].time_ms if row_events else None
+                text = (
+                    tokenizer.decode(torch.tensor(row_ids), skip_special_tokens=True)
+                    if row_ids else ""
+                )
+                row_times = times[: len(row_ids)] if times and row_ids else []
+                ttft = row_times[0] if row_times else None
+                latency = row_times[-1] if row_times else None
                 decode_tps = (
-                    (len(row_events) - 1) * 1000 / (latency - ttft)
-                    if len(row_events) > 1 and latency > ttft else None
+                    (len(row_times) - 1) * 1000 / (latency - ttft)
+                    if len(row_times) > 1 and latency > ttft else None
                 )
                 results[req.request_id] = Result(
                     request_id=req.request_id,
@@ -274,15 +358,18 @@ def run_inference(
                     ttft_ms=ttft,
                     request_latency_ms=latency,
                     decode_tokens_per_s=decode_tps,
-                    event_source=event_source if row_events else "none",
-                    token_events=row_events,
+                    event_source=actual_source if row_times else "none",
+                    token_events=[
+                        TokenEvent(index=i, time_ms=t) for i, t in enumerate(row_times)
+                    ],
                     tokenize_ms=tokenize_ms,
                 )
         except Exception as exc:  # 单批失败不影响其他批
             message = f"{type(exc).__name__}: {exc}"
             warnings.append(f"batch {chunk[0].request_id} 失败：{message}")
             results[chunk[0].request_id] = Result(
-                request_id=chunk[0].request_id, status="error", error=message + "\n" + traceback.format_exc(limit=3),
+                request_id=chunk[0].request_id, status="error",
+                error=message + "\n" + traceback.format_exc(limit=3),
                 stop_reason="error", finish_reason="error",
             )
             for req in chunk[1:]:
@@ -298,9 +385,12 @@ def run_inference(
             "use_chat_template": use_chat_template,
             "precision": config.get("precision"),
             "capture_events": capture,
+            "event_mode": mode,
         },
         "cache_enabled": cache_enabled,
         "batch_size": batch_size,
+        "event_source": actual_source,
+        "sync_total_ms": round(sync_total_ms, 3),
         "warnings": warnings,
         "batch_checks": batch_checks,
         "results": ordered,
