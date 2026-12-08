@@ -1,0 +1,3 @@
+# M1 validation binds these exact bytes; preserve hashes on all platforms.
+/configs/m1-e00.validation.json -text
+/benchmarks/prompts.smoke.jsonl -text
