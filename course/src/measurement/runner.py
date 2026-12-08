@@ -14,17 +14,15 @@ MIB = 1024 ** 2
 
 
 def token_diagnostics(result):
-    """Preserve B's raw callback output without promoting it to benchmark metrics.
-
-    B 3ed7508 timestamps logits_processor entry on the host, before token
-    selection, without synchronizing that CUDA step. These are diagnostics.
-    """
+    """Preserve B's event values and actual clock; C's formal contract is pending."""
     if result is None or not hasattr(result, "token_events"):
         return None
     return dict(
         measurement_status="diagnostic_only",
-        boundary="host_logits_processor_entry_before_token_selection",
+        boundary=("cuda_start_before_generate_to_stopping_criteria_after_token_append"
+                  if result.event_source == "cuda_event" else "unsynchronized_host_callback"),
         per_event_cuda_synchronized=False,
+        final_cuda_synchronized=result.event_source == "cuda_event",
         event_source=result.event_source,
         token_events=[asdict(event) for event in result.token_events],
         ttft_ms=result.ttft_ms,
@@ -137,10 +135,13 @@ def run(config_path, output_path):
                           finish_reason=result.finish_reason if result else None,
                           ttft_ms=None, decode_tokens_per_s=None,
                           b_token_diagnostics=diagnostics,
+                          event_source=response.get("event_source", "none") if response else "none",
+                          sync_total_ms=response.get("sync_total_ms") if response else None,
+                          b_batch_checks=response.get("batch_checks", []) if response else [],
                           b_warnings=response["warnings"] if response is not None else [],
                           token_timing_reason=(
-                              "B callback timestamps are unsynchronized pre-token-selection diagnostics; "
-                              "TTFT/decode/request latency not accepted as benchmark metrics"
+                              "B raw timing retained with its event_source in b_token_diagnostics; "
+                              "C formal metric contract not yet updated"
                               if diagnostics and diagnostics["token_events"] else "No token events captured"),
                           request_latency_ms=None,
                           batch_tokens_per_s=(result.generated_tokens * 1000 / metrics["call_wall_ms"]
