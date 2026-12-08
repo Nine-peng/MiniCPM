@@ -34,3 +34,8 @@ print(result.stop_reason, result.generated_tokens, result.ttft_ms, result.decode
 
 事件由一个 `logits_processor` 回调记录，只读 scores、不改变采样；使用
 `capture_events=False` 可关闭。针对性检查见 `course/tests/test_inference_events.py`。
+
+2026-12-08 借机验证补充：B 3ed7508 的回调位于 token 选择之前，使用未经逐事件
+CUDA 同步的主机时间戳。回调兼容性和事件计数已实测通过，但上述原始 ttft/latency/decode
+数值尚不能作为正式指标。统一 runner 将其保存在 `b_token_diagnostics`，标记
+`diagnostic_only`；正式指标继续为空。B/C 确认事件时点与同步口径后再启用正式统计。

@@ -65,3 +65,9 @@ New-Item -ItemType Directory -Force $env:TEMP | Out-Null
 - 完整证据见资料仓库 `logs/m1-validation/20261208/README.md`；操作命令见 `docs/reproduction.md`。code_commit 固定实际执行9b71a91；本配置随后才入库，不把后续提交追记成运行版本。
 - 同步计时覆盖完整 B 调用；加载/probe在调用前、warmup另标。RSS是进程采样峰；GPU allocated/reserved包含驻留权重。TTFT、解码吞吐、单独请求延迟为空，不将 call_wall_ms 改名冒充。
 - 下一步：C 提供正式性能/质量输入与评分；B/C 确认事件和指标口径；冻结配置后 A 跑正式 E00，再安排另一成员一次独立安装与复现。不重新做 M0 九组或本轮同样联调。
+
+## 2026-12-08：B token事件借机验证补充
+
+已接入B提交3ed7508，实际执行代码d2d9abca9656aa4c3cf15ed39dd67eb186988900。m1-e00.validation.json现在显式capture_events=true并绑定该SHA；旧配置原样保留在资料logs/m1-validation/20261208/config.executed.json。新的6条请求全部成功，294个事件与生成数匹配，输出及停止与先前记录一致。证据在资料logs/m1-b-events-validation/20261208/README.md。
+
+B回调位于token选择前且无逐事件GPU同步；runner新增b_token_diagnostics完整保存原始值，正式TTFT/解码吞吐/请求延迟仍为空。下一步由B/C确认和实现可靠口径；本轮兼容性通过不意味着正式事件计时已验收。
