@@ -1,13 +1,39 @@
 import json
 import tempfile
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 from course.src.measurement.contract import digest, read_config
 from course.src.measurement.records import summarize, validate
+from course.src.measurement.runner import token_diagnostics
 
 
 class MeasurementTests(unittest.TestCase):
+    def test_raw_token_events_survive_json_without_becoming_benchmark_metrics(self):
+        @dataclass
+        class Event:
+            index: int
+            time_ms: float
+
+        result = SimpleNamespace(
+            token_events=[Event(0, 4.0), Event(1, 6.0)], event_source="logits_processor",
+            ttft_ms=4.0, request_latency_ms=6.0, decode_tokens_per_s=500.0,
+            tokenize_ms=1.0, stop_reason="eos",
+        )
+        raw = token_diagnostics(result)
+        rows = self.fixture()
+        rows[1]["b_token_diagnostics"] = raw
+        self.write_rows(rows)
+        _, samples = validate(self.path)
+        self.assertEqual(samples[0]["b_token_diagnostics"]["token_events"],
+                         [{"index": 0, "time_ms": 4.0}, {"index": 1, "time_ms": 6.0}])
+        self.assertIsNone(samples[0]["ttft_ms"])
+        self.assertEqual(raw["measurement_status"], "diagnostic_only")
+        self.assertFalse(raw["per_event_cuda_synchronized"])
+        self.assertIsNone(token_diagnostics(None))
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
