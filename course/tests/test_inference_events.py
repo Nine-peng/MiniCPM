@@ -53,20 +53,25 @@ class FakeTokenizer:
 class FakeModel:
     """按计划逐 token 输出；plan 用完后补 EOS，模拟每条请求独立结束。"""
 
-    def __init__(self, plans, eos_id=2, reject_stopping=False):
+    def __init__(self, plans, eos_id=2, reject_stopping=False, reject_use_cache=False):
         self.device = torch.device("cpu")
         self.plans = plans
         self.eos_id = eos_id
         self.reject_stopping = reject_stopping
+        self.reject_use_cache = reject_use_cache
         self.generation_config = SimpleNamespace(eos_token_id=eos_id)
         self.last_use_cache = None
         self.criteria_calls = 0
         self.logits_calls = 0
+        self.generate_calls = 0
 
     def generate(self, input_ids=None, attention_mask=None, max_new_tokens=8, use_cache=True,
                  stopping_criteria=None, logits_processor=None, **kwargs):
+        if self.reject_use_cache:
+            raise TypeError("generate() got an unexpected keyword argument 'use_cache'")
         if self.reject_stopping and stopping_criteria:
             raise TypeError("generate() got an unexpected keyword argument 'stopping_criteria'")
+        self.generate_calls += 1
         self.last_use_cache = use_cache
         criteria = stopping_criteria[0] if stopping_criteria else None
         processor = logits_processor[0] if logits_processor else None
@@ -179,6 +184,49 @@ class EventAndStopTests(unittest.TestCase):
         self.assertEqual(result.stop_reason, "eos")
         self.assertTrue(any("stopping_criteria" in w for w in payload["warnings"]))
         self.assertGreater(model.logits_calls, 0)
+
+    def test_batch_early_eos_maps_events_per_request(self):
+        # 第一条第 2 步遇到 EOS，第二条第 4 步才结束；事件必须按各自长度截取
+        model = FakeModel([[5, 2], [7, 8, 9, 2]])
+        payload = run_inference(
+            model, FakeTokenizer([4, 5]),
+            [Request("a", "hi"), Request("b", "hello")],
+            config={"max_new_tokens": 8}, batch_size=2,
+        )
+        first, second = payload["results"]
+        self.assertEqual(first.stop_reason, "eos")
+        self.assertEqual(second.stop_reason, "eos")
+        self.assertEqual(first.generated_tokens, 2)
+        self.assertEqual(second.generated_tokens, 4)
+        self.assertEqual(len(first.token_events), 2)
+        self.assertEqual(len(second.token_events), 4)
+        self.assertEqual([event.index for event in first.token_events], [0, 1])
+        # 同一步的首 token 时点应一致，末 token 时点不同
+        self.assertAlmostEqual(first.ttft_ms, second.ttft_ms, places=6)
+        self.assertLess(first.request_latency_ms, second.request_latency_ms)
+
+    def test_use_cache_rejected_fails_explicitly(self):
+        model = FakeModel([[5, 2]], reject_use_cache=True)
+        payload = run_inference(model, FakeTokenizer([3]), [Request("a", "hi")],
+                                config={"max_new_tokens": 8}, batch_size=1)
+        result = payload["results"][0]
+        self.assertEqual(result.status, "error")
+        self.assertIn("use_cache", result.error)
+        self.assertEqual(result.generated_tokens, 0)
+        self.assertTrue(any("use_cache" in w for w in payload["warnings"]))
+
+    def test_elapsed_ms_is_cumulative_across_batches(self):
+        model = FakeModel([[5, 2], [7, 2]])
+        payload = run_inference(
+            model, FakeTokenizer([3, 3]),
+            [Request("a", "hi"), Request("b", "hello")],
+            config={"max_new_tokens": 8}, batch_size=1,
+        )
+        first, second = payload["results"]
+        self.assertGreater(first.batch_elapsed_ms, 0)
+        self.assertGreaterEqual(first.elapsed_ms, first.batch_elapsed_ms)
+        # 第二批的 elapsed_ms 从进入 run_inference 起算，包含第一批
+        self.assertGreater(second.elapsed_ms, first.elapsed_ms)
 
 
 if __name__ == "__main__":
