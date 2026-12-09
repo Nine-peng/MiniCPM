@@ -14,9 +14,10 @@
   量化等后续配置复用同一入口，不另写分支。
 - 事件：`ttft_ms / request_latency_ms / decode_tokens_per_s / event_source / token_events`。
   无可靠事件时为 `None`，`event_source="none"`，不伪造指标。
-- 诊断计时：`elapsed_ms` 从进入 `run_inference` 起**累计**，batch>1 时包含之前批次；
+- 诊断计时：`elapsed_ms` 从进入 `run_inference` 起**累计**，一次调用含多个批次时包含之前批次；
   `batch_elapsed_ms` 只含本批（编码+生成）。两者都只用于排查，不是正式计时来源。
-  正式请求延迟用 `request_latency_ms`，不得拿 `elapsed_ms` 当基线数据。
+  不得拿 `elapsed_ms` 当基线数据。B 的 `request_latency_ms` 是从输入就绪到末 token 的事件口径；
+  当前 C 仍把 B 的 token 指标保存为诊断值，顶层正式指标为空，须完成契约后才能纳入正式统计。
 - `stop_reason` 取值 `eos / max_new_tokens / empty / error / unknown`；生成 token 数包含终止
   token，不含输入与 EOS 之后的批量补齐。
 
