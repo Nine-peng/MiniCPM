@@ -2,7 +2,7 @@
   "phase": "M1",
   "experiment_id": "E00",
   "purpose": "quality",
-  "status": "frozen",
+  "status": "draft_not_runnable",
   "machine_id": "local-laptop-01",
   "model_id": "openbmb/MiniCPM5-1B",
   "model_revision": "ac83f813ba7da263c51a9f3ec37c2072597e54af",
@@ -30,7 +30,9 @@
   "truncation": "none",
   "torch_threads": 1,
   "rss_sampling_interval_ms": 10,
-  "pending_agreement": [],
+  "pending_agreement": [
+    "2026-12-09 run 8b359a907c1b4d028957fa47010c110b produced 520/520 invalid answers. Revise the answer protocol and verify a small quality pilot before freezing a new full run. See course/m1-quality-format-issue.md."
+  ],
   "capture_events": true,
   "inference_source_commit": "fac81a0834cce73d6cb91674772ee87e8fa2c7b4",
   "event_mode": "auto",
