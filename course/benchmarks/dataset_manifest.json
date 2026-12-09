@@ -1,0 +1,100 @@
+{
+  "phase": "M1",
+  "status": "constructed_pending_A_freeze",
+  "tokenizer": {
+    "model_id": "openbmb/MiniCPM5-1B",
+    "revision": "ac83f813ba7da263c51a9f3ec37c2072597e54af",
+    "chat_template": true
+  },
+  "context_limit": 131072,
+  "performance": {
+    "source": "Salesforce/wikitext",
+    "revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
+    "config": "wikitext-2-raw-v1",
+    "split": "train",
+    "license": "CC-BY-SA-3.0 / GFDL",
+    "samples": 96,
+    "selection": "Filter non-empty natural text with length >=200 characters and exclude heading lines; select floor((i+0.5)*N/96) from ordered candidates.",
+    "max_new_tokens": 64
+  },
+  "quality": {
+    "source": "ceval/ceval-exam",
+    "revision": "85ae5586dbc20cac29d0bef4df66c6569b04c1a0",
+    "split": "test",
+    "license": "CC-BY-NC-SA-4.0",
+    "subjects": [
+      "accountant",
+      "advanced_mathematics",
+      "art_studies",
+      "basic_medicine",
+      "business_administration",
+      "chinese_language_and_literature",
+      "civil_servant",
+      "clinical_medicine",
+      "college_chemistry",
+      "college_economics",
+      "college_physics",
+      "college_programming",
+      "computer_architecture",
+      "computer_network",
+      "discrete_mathematics",
+      "education_science",
+      "electrical_engineer",
+      "environmental_impact_assessment_engineer",
+      "fire_engineer",
+      "high_school_biology",
+      "high_school_chemistry",
+      "high_school_chinese",
+      "high_school_geography",
+      "high_school_history",
+      "high_school_mathematics",
+      "high_school_physics",
+      "high_school_politics",
+      "ideological_and_moral_cultivation",
+      "law",
+      "legal_professional",
+      "logic",
+      "mao_zedong_thought",
+      "marxism",
+      "metrology_engineer",
+      "middle_school_biology",
+      "middle_school_chemistry",
+      "middle_school_geography",
+      "middle_school_history",
+      "middle_school_mathematics",
+      "middle_school_physics",
+      "middle_school_politics",
+      "modern_chinese_history",
+      "operating_system",
+      "physician",
+      "plant_protection",
+      "probability_and_statistics",
+      "professional_tour_guide",
+      "sports_science",
+      "tax_accountant",
+      "teacher_qualification",
+      "urban_and_rural_planner",
+      "veterinary_medicine"
+    ],
+    "samples": 520,
+    "per_subject": 10,
+    "selection": "For each alphabetically sorted subject, select floor((i+0.5)*N/10), i=0..9.",
+    "scoring": "ceval_option_accuracy",
+    "max_new_tokens": 8
+  },
+  "preprocessing": "UTF-8 JSONL; MiniCPM chat template; add_generation_prompt=True; no truncation.",
+  "files": {
+    "wikitext2_performance.jsonl": {
+      "sha256": "4ce912233481963dbef50b244fb9a57204a2b48625d412387e9ba1b12c923b1f",
+      "bytes": 81736
+    },
+    "ceval_quality.jsonl": {
+      "sha256": "57376d74747c1ad6062228f060afc83e4bb7fea0b6238d3d5c0387d289881ba5",
+      "bytes": 279712
+    },
+    "token_lengths.csv": {
+      "sha256": "7d21a335df629c214bac658b6e51d007ea7851c385dbe1906e763cbf0525233c",
+      "bytes": 32829
+    }
+  }
+}
