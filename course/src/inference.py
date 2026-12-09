@@ -59,7 +59,8 @@ class Result:
     finish_reason: str = ""
     stop_reason: str = ""  # eos | max_new_tokens | empty | error | unknown
     error: str = ""
-    elapsed_ms: float = 0.0  # 诊断用，不是正式计时来源
+    elapsed_ms: float = 0.0  # 从进入 run_inference 起的累计值（含之前批次），仅诊断
+    batch_elapsed_ms: float = 0.0  # 本批从编码开始到生成结束，仅诊断
     ttft_ms: float | None = None
     request_latency_ms: float | None = None
     decode_tokens_per_s: float | None = None
@@ -190,29 +191,39 @@ def _eos_ids(model: Any, tokenizer: Any) -> list[int]:
 
 def _generate(model: Any, inputs: dict[str, Any], max_new_tokens: int, cache_enabled: bool,
               recorder: Any, torch_module: Any):
-    """调用 generate；事件优先用 stopping_criteria，失败则退回 logits_processor。"""
+    """调用 generate；事件优先用 stopping_criteria，失败则退回 logits_processor。
+
+    use_cache 被后端拒绝时**不静默回退**：直接抛 RuntimeError，由上层记为该批失败，
+    避免“实际没用缓存却声称执行了 cache=on”的结果进入证据。
+    """
     warnings: list[str] = []
     base: dict[str, Any] = {"max_new_tokens": max_new_tokens, "do_sample": False, "num_beams": 1}
-    if recorder is not None:
-        recorder.start()
+
+    def call(extra: dict[str, Any]):
         try:
-            output = model.generate(**inputs, use_cache=cache_enabled,
-                                    stopping_criteria=[recorder], **base)
-            return output, warnings, recorder, True
+            return model.generate(**inputs, use_cache=cache_enabled, **base, **extra)
         except TypeError as exc:
-            message = str(exc)
-            if "stopping_criteria" not in message:
-                raise
-            warnings.append(
-                "后端不接受 stopping_criteria，事件退回 logits_processor CPU 时钟，"
-                f"不能当作正式 TTFT：{message}"
-            )
-            fallback = _LogitsFallbackRecorder(recorder._started)
-            output = model.generate(**inputs, use_cache=cache_enabled,
-                                    logits_processor=[fallback], **base)
-            return output, warnings, fallback, False
-    output = model.generate(**inputs, use_cache=cache_enabled, **base)
-    return output, warnings, None, False
+            if "use_cache" in str(exc):
+                raise RuntimeError(
+                    f"后端不接受 use_cache，无法确认缓存开关生效（要求 cache={cache_enabled}）：{exc}"
+                ) from exc
+            raise
+
+    if recorder is None:
+        return call({}), warnings, None, False
+    recorder.start()
+    try:
+        return call({"stopping_criteria": [recorder]}), warnings, recorder, True
+    except TypeError as exc:
+        message = str(exc)
+        if "stopping_criteria" not in message:
+            raise
+        warnings.append(
+            "后端不接受 stopping_criteria，事件退回 logits_processor CPU 时钟，"
+            f"不能当作正式 TTFT：{message}"
+        )
+        fallback = _LogitsFallbackRecorder(recorder._started)
+        return call({"logits_processor": [fallback]}), warnings, fallback, False
 
 
 def run_inference(
@@ -262,6 +273,7 @@ def run_inference(
             raise ValueError("同一批次的 max_new_tokens 必须一致")
         limit = limits.pop()
         try:
+            batch_started = time.perf_counter()
             encode_started = time.perf_counter()
             inputs = _encode(tokenizer, texts := [r.prompt for r in chunk], use_chat_template)
             inputs = inputs.to(model.device)
@@ -302,6 +314,7 @@ def run_inference(
                 actual_source = "none"
 
             new_ids = output[:, input_len:]
+            batch_elapsed_ms = (time.perf_counter() - batch_started) * 1000
             eos = _eos_ids(model, tokenizer)
             prompt_tokens = inputs["attention_mask"].sum(dim=1).tolist()
             batch_checks.append({
@@ -355,6 +368,7 @@ def run_inference(
                     stop_reason=stop_reason,
                     error="" if text.strip() else "空输出",
                     elapsed_ms=(time.perf_counter() - call_started) * 1000,
+                    batch_elapsed_ms=batch_elapsed_ms,
                     ttft_ms=ttft,
                     request_latency_ms=latency,
                     decode_tokens_per_s=decode_tps,
