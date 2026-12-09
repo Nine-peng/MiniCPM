@@ -8,6 +8,10 @@ from course.src.measurement.scoring import (
 
 class CEvalScoringTests(unittest.TestCase):
 
+    def test_nfkc_keeps_fullwidth_option_and_rejects_conflicts(self):
+        self.assertEqual(parse_ceval_answer("答案：Ａ"), "A")
+        self.assertIsNone(parse_ceval_answer("Ａ 或 Ｂ"))
+
     def test_bare_option(self):
         self.assertEqual(parse_ceval_answer("A"), "A")
         self.assertEqual(parse_ceval_answer(" b "), "B")

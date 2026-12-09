@@ -1,6 +1,7 @@
-﻿"""Strict option parsing and accuracy scoring for C-Eval."""
+"""Strict option parsing and accuracy scoring for C-Eval."""
 
 import re
+import unicodedata
 
 OPTIONS = {"A", "B", "C", "D"}
 
@@ -16,6 +17,7 @@ def parse_ceval_answer(text):
     if not isinstance(text, str) or not text.strip():
         return None
 
+    text = unicodedata.normalize("NFKC", text)
     for pattern in ANSWER_PATTERNS:
         match = pattern.fullmatch(text)
         if match:

@@ -1,4 +1,4 @@
-﻿"""Measure synchronized B calls and score M1 quality datasets."""
+"""Measure synchronized B calls and score M1 quality datasets."""
 
 import json
 import random
@@ -31,7 +31,9 @@ def token_diagnostics(result):
         return None
     return dict(
         measurement_status="diagnostic_only",
-        boundary="host_logits_processor_entry_before_token_selection",
+        boundary=("cuda_start_before_generate_to_stopping_criteria_after_token_append"
+                  if result.event_source == "cuda_event" else "unsynchronized_host_callback"),
+        final_cuda_synchronized=result.event_source == "cuda_event",
         per_event_cuda_synchronized=False,
         event_source=result.event_source,
         token_events=[asdict(event) for event in result.token_events],
@@ -271,7 +273,7 @@ def run(config_path, output_path):
                         "B event timing is diagnostic only; official TTFT, "
                         "decode throughput and request latency are not accepted. "
                         "call_wall_ms measures the synchronized B call and "
-                        "does not include tokenization performed before that call."
+                        "includes tokenization inside B, generation and output decoding; excludes model loading."
                         if diagnostics and diagnostics["token_events"]
                         else
                         "No token events captured; official TTFT, decode "
@@ -304,6 +306,10 @@ def run(config_path, output_path):
 
                         b_token_diagnostics=diagnostics,
                         b_warnings=warnings,
+                        event_source=response.get("event_source", "none") if response else "none",
+                        sync_total_ms=response.get("sync_total_ms") if response else None,
+                        b_batch_checks=response.get("batch_checks", []) if response else [],
+                        subject=item.get("subject"),
                         token_timing_reason=timing_reason,
 
                         batch_tokens_per_s=batch_throughput,

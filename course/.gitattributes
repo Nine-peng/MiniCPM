@@ -1,3 +1,7 @@
 # M1 validation binds these exact bytes; preserve hashes on all platforms.
 /configs/m1-e00.validation.json -text
 /benchmarks/prompts.smoke.jsonl -text
+
+/benchmarks/wikitext2_performance.jsonl -text
+/benchmarks/ceval_quality.jsonl -text
+/benchmarks/token_lengths.csv -text
