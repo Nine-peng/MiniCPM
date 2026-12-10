@@ -3,6 +3,7 @@ import json
 import random
 import threading
 import time
+from dataclasses import asdict
 from datetime import datetime, timezone
 from importlib.metadata import version
 from uuid import uuid4
@@ -10,6 +11,28 @@ from uuid import uuid4
 from .contract import read_config
 
 MIB = 1024 ** 2
+
+
+def token_diagnostics(result):
+    """Preserve B's raw callback output without promoting it to benchmark metrics.
+
+    B 3ed7508 timestamps logits_processor entry on the host, before token
+    selection, without synchronizing that CUDA step. These are diagnostics.
+    """
+    if result is None or not hasattr(result, "token_events"):
+        return None
+    return dict(
+        measurement_status="diagnostic_only",
+        boundary="host_logits_processor_entry_before_token_selection",
+        per_event_cuda_synchronized=False,
+        event_source=result.event_source,
+        token_events=[asdict(event) for event in result.token_events],
+        ttft_ms=result.ttft_ms,
+        request_latency_ms=result.request_latency_ms,
+        decode_tokens_per_s=result.decode_tokens_per_s,
+        tokenize_ms=result.tokenize_ms,
+        stop_reason=result.stop_reason,
+    )
 
 
 def measure(call, torch, process, device, interval):
@@ -106,13 +129,19 @@ def run(config_path, output_path):
                     status = "error" if error else "ok"
                     failures += bool(error)
                     quality = purpose == "quality"
+                    diagnostics = token_diagnostics(result)
                     write(kind="request", purpose=purpose, repeat=repeat, request_id=request.request_id,
                           status=status, error=error, text=result.text if result else None,
                           prompt_tokens=result.prompt_tokens if result else None,
                           generated_tokens=result.generated_tokens if result else None,
                           finish_reason=result.finish_reason if result else None,
                           ttft_ms=None, decode_tokens_per_s=None,
-                          token_timing_reason="B exposes no token events",
+                          b_token_diagnostics=diagnostics,
+                          b_warnings=response["warnings"] if response is not None else [],
+                          token_timing_reason=(
+                              "B callback timestamps are unsynchronized pre-token-selection diagnostics; "
+                              "TTFT/decode/request latency not accepted as benchmark metrics"
+                              if diagnostics and diagnostics["token_events"] else "No token events captured"),
                           request_latency_ms=None,
                           batch_tokens_per_s=(result.generated_tokens * 1000 / metrics["call_wall_ms"]
                                               if status == "ok" else None),

@@ -21,8 +21,8 @@
   "source_version": "9b71a91a90a07ed023e1dc4a2240deb2aae99e9d",
   "license": "project-authored smoke prompts; validation only",
   "preprocessing": "UTF-8 JSONL; id mapped to request_id; fixed chat template; no truncation",
-  "environment_notes": "Existing .venv-m0, cached offline weights; one torch intra-op thread. Desktop background load uncontrolled; validation only. See archived environment.txt.",
-  "code_commit": "9b71a91a90a07ed023e1dc4a2240deb2aae99e9d",
+  "environment_notes": "Existing .venv-m0, offline cached weights, one torch intra-op thread. B callback validation only; raw event timestamps are pre-selection host diagnostics. Background load uncontrolled; see environment.txt.",
+  "code_commit": "d2d9abca9656aa4c3cf15ed39dd67eb186988900",
   "warmup_runs": 1,
   "repeat_runs": 1,
   "repeat_unit": "full_dataset",
@@ -30,5 +30,7 @@
   "truncation": "none",
   "torch_threads": 1,
   "rss_sampling_interval_ms": 10,
-  "pending_agreement": []
+  "pending_agreement": [],
+  "capture_events": true,
+  "inference_source_commit": "3ed7508f5da4b19f350f751237f18d5c26d62f53"
 }
