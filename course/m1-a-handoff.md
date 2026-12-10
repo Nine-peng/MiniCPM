@@ -1,6 +1,6 @@
-# M1 A 加载与环境交接（准备稿）
+# M1 A 加载与环境交接
 
-2026-12-04；当前是准备阶段，M0 评审、集成版本、C 的运行入口及正式输入尚待确认。
+当前状态（2026-12-10）：M0已通过；本机E00性能完成（192预热+480正式），质量520题回答格式全部无效、待修协议。B的1a9fd3e已接入并核验；无需重跑CUDA/M0/旧validation/性能。C先交3–5题修订配置给A，确认后只补质量全量；指标优先离线整理，未测限制由A确认。独立安装/另一成员独立复现暂缓、未执行，不作为M1阻塞项。当前任务以资料仓库 `docs/m1-tasks.md` 为准，质量问题见 [说明](m1-quality-format-issue.md)。以下旧日期段落作为历史保留，其中旧复现待办不再生效。
 
 ## 可复用内容
 
@@ -56,3 +56,18 @@ New-Item -ItemType Directory -Force $env:TEMP | Out-Null
 九组真实证据按实际批次转换后 21/21 通过 C 的字段及日志路径校验，24 条请求完整保留。C 的程序仅接受 M0、32-token 冒烟配置；M1 正式测量入口与 token 事件仍待 B/C 提供。本次只做字段接口衔接，不宣称完成 M1 运行联调。
 
 后续全组共用一次 M1 validation。新环境安装验证与另一成员独立复现合并安排；只有接口/行为变化、异常或缺少证据时才增加针对性检查。
+
+## 2026-12-08：统一入口已完成一次真实联调
+
+- 运行代码为 C 分支提交 `9b71a91a90a07ed023e1dc4a2240deb2aae99e9d`，已包含主线 A/B 加载推理；未修改运行代码。
+- 新增可运行的 `course/configs/m1-e00.validation.json`：三条既有输入、1轮预热+1轮验证、FP16/cache on/batch=1、上限128、线程1、RSS间隔10 ms。正式草案保持不可运行。
+- 实测 run_id 为 `d63570a9063e4e89a11dcb91974f593c`；6/6请求成功，C 校验和汇总通过，汇总只含3条 validation。C 的5项契约测试通过。
+- 完整证据见资料仓库 `logs/m1-validation/20261208/README.md`；操作命令见 `docs/reproduction.md`。code_commit 固定实际执行9b71a91；本配置随后才入库，不把后续提交追记成运行版本。
+- 同步计时覆盖完整 B 调用；加载/probe在调用前、warmup另标。RSS是进程采样峰；GPU allocated/reserved包含驻留权重。TTFT、解码吞吐、单独请求延迟为空，不将 call_wall_ms 改名冒充。
+- 下一步：C 提供正式性能/质量输入与评分；B/C 确认事件和指标口径；冻结配置后 A 跑正式 E00，再安排另一成员一次独立安装与复现。不重新做 M0 九组或本轮同样联调。
+
+## 2026-12-08：B token事件借机验证补充
+
+已接入B提交3ed7508，实际执行代码d2d9abca9656aa4c3cf15ed39dd67eb186988900。m1-e00.validation.json现在显式capture_events=true并绑定该SHA；旧配置原样保留在资料logs/m1-validation/20261208/config.executed.json。新的6条请求全部成功，294个事件与生成数匹配，输出及停止与先前记录一致。证据在资料logs/m1-b-events-validation/20261208/README.md。
+
+B回调位于token选择前且无逐事件GPU同步；runner新增b_token_diagnostics完整保存原始值，正式TTFT/解码吞吐/请求延迟仍为空。下一步由B/C确认和实现可靠口径；本轮兼容性通过不意味着正式事件计时已验收。
