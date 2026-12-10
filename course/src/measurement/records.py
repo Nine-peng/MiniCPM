@@ -6,7 +6,7 @@ from collections import defaultdict
 from statistics import mean, median, stdev
 
 from .contract import read_jsonl, require
-from .scoring import parse_ceval_answer
+from .scoring import QUALITY_PROTOCOL, parse_quality_answer
 
 METRICS = (
     "call_wall_ms",
@@ -98,7 +98,12 @@ def validate(path):
         require(len(ids) == 96, "Performance run must contain 96 requests")
 
     if purpose == "quality":
-        require(len(ids) == 520, "Quality run must contain 520 questions")
+        protocol = cfg.get("quality_protocol")
+        smoke = cfg.get("quality_smoke", False)
+        require(type(smoke) is bool, "Invalid quality_smoke")
+        require(protocol in (None, QUALITY_PROTOCOL), "Unknown quality protocol")
+        require(not smoke or protocol == QUALITY_PROTOCOL, "Invalid quality smoke protocol")
+        require(len(ids) == (4 if smoke else 520), "Invalid quality question count")
         require(
             cfg.get("scoring") == "ceval_option_accuracy",
             "Invalid quality scoring contract",
@@ -240,7 +245,7 @@ def validate(path):
         )
 
         if is_scored_quality:
-            predicted = parse_ceval_answer(row["text"])
+            predicted = parse_quality_answer(row["text"], cfg.get("quality_protocol"))
 
             require(
                 row.get("prediction_option") == predicted,

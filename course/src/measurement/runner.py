@@ -10,7 +10,7 @@ from importlib.metadata import version
 from uuid import uuid4
 
 from .contract import read_config
-from .scoring import parse_ceval_answer, score_ceval_option
+from .scoring import QUALITY_INSTRUCTION, QUALITY_PROTOCOL, parse_quality_answer
 
 MIB = 1024 ** 2
 
@@ -156,7 +156,11 @@ def run(config_path, output_path):
 
                     request = Request(
                         item["request_id"],
-                        item["prompt"],
+                        (
+                            item["prompt"].partition("\n\n")[2].removesuffix("\n答案：")
+                            + QUALITY_INSTRUCTION
+                            if cfg.get("quality_protocol") == QUALITY_PROTOCOL else item["prompt"]
+                        ),
                     )
 
                     response = None
@@ -248,14 +252,13 @@ def run(config_path, output_path):
                             prediction_valid = False
                             score = 0
                         else:
-                            prediction_option = parse_ceval_answer(result.text)
+                            prediction_option = parse_quality_answer(
+                                result.text, cfg.get("quality_protocol")
+                            )
                             prediction_valid = prediction_option is not None
 
                             # Invalid or ambiguous output receives zero.
-                            score = score_ceval_option(
-                                result.text,
-                                reference_answer,
-                            )
+                            score = int(prediction_option == reference_answer)
 
                     call_wall_ms = metrics["call_wall_ms"]
 

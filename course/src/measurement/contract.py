@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+from .scoring import QUALITY_PROTOCOL
+
 OPTIONS = {"A", "B", "C", "D"}
 PURPOSES = {"validation", "performance", "quality"}
 
@@ -121,6 +123,22 @@ def read_config(path):
             "Scoring is only supported for quality runs",
         )
 
+    protocol = cfg.get("quality_protocol")
+    smoke = cfg.get("quality_smoke", False)
+    require(type(smoke) is bool, "Invalid quality_smoke")
+    if protocol is not None or smoke:
+        require(
+            purpose == "quality" and protocol == QUALITY_PROTOCOL,
+            "Invalid quality protocol",
+        )
+        require(cfg["max_new_tokens"] == 256, "Quality v2 requires 256 output tokens")
+    if smoke:
+        require(
+            cfg.get("expected_samples") == 4
+            and cfg["repeat_runs"] == 1 and cfg["warmup_runs"] == 0,
+            "Quality smoke requires four questions, one repeat and no warmup",
+        )
+
     # Read and verify the exact input bytes.
     input_path = (path.parent / cfg["prompts_path"]).resolve()
     require(input_path.is_file(), f"Input file does not exist: {input_path}")
@@ -139,7 +157,7 @@ def read_config(path):
     # Fixed sample counts for the approved M1 proposal.
     expected_counts = {
         "performance": 96,
-        "quality": 520,
+        "quality": 4 if smoke else 520,
     }
 
     if purpose in expected_counts:
