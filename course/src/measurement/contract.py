@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from .scoring import QUALITY_PROTOCOL
+from .scoring import OPTION_PROTOCOL, QUALITY_PROTOCOL
 
 OPTIONS = {"A", "B", "C", "D"}
 PURPOSES = {"validation", "performance", "quality"}
@@ -128,10 +128,11 @@ def read_config(path):
     require(type(smoke) is bool, "Invalid quality_smoke")
     if protocol is not None or smoke:
         require(
-            purpose == "quality" and protocol == QUALITY_PROTOCOL,
+            purpose == "quality" and protocol in (QUALITY_PROTOCOL, OPTION_PROTOCOL),
             "Invalid quality protocol",
         )
-        require(cfg["max_new_tokens"] == 256, "Quality v2 requires 256 output tokens")
+        expected_limit = 1 if protocol == OPTION_PROTOCOL else 256
+        require(cfg["max_new_tokens"] == expected_limit, "Invalid quality output limit")
     if smoke:
         require(
             cfg.get("expected_samples") == 4

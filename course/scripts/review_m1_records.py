@@ -6,6 +6,7 @@ from collections import Counter
 from pathlib import Path
 
 from course.src.measurement.records import summarize, validate
+from course.src.measurement.scoring import OPTION_PROTOCOL
 
 
 def main():
@@ -55,10 +56,17 @@ def main():
                 },
             )
             if args.require_quality_smoke:
+                constrained = cfg.get("quality_protocol") == OPTION_PROTOCOL
+                option_ids = header.get("option_token_ids", [])
+                budget_ok = (
+                    len(option_ids) == len(set(option_ids)) == 4
+                    and all(row.get("generated_tokens") == 1 for row in official)
+                    if constrained else capped == 0
+                )
                 summary["smoke_passed"] = (
                     not header["synthetic"]
                     and cfg.get("quality_smoke") is True
-                    and len(official) == 4 and invalid == 0 and capped == 0
+                    and len(official) == 4 and invalid == 0 and budget_ok
                     and all(row["status"] == "ok" and row.get("prediction_valid") is True
                             for row in official)
                 )

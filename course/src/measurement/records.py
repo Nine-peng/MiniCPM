@@ -6,7 +6,7 @@ from collections import defaultdict
 from statistics import mean, median, stdev
 
 from .contract import read_jsonl, require
-from .scoring import QUALITY_PROTOCOL, parse_quality_answer
+from .scoring import OPTION_PROTOCOL, QUALITY_PROTOCOL, parse_quality_answer
 
 METRICS = (
     "call_wall_ms",
@@ -101,8 +101,8 @@ def validate(path):
         protocol = cfg.get("quality_protocol")
         smoke = cfg.get("quality_smoke", False)
         require(type(smoke) is bool, "Invalid quality_smoke")
-        require(protocol in (None, QUALITY_PROTOCOL), "Unknown quality protocol")
-        require(not smoke or protocol == QUALITY_PROTOCOL, "Invalid quality smoke protocol")
+        require(protocol in (None, QUALITY_PROTOCOL, OPTION_PROTOCOL), "Unknown quality protocol")
+        require(not smoke or protocol in (QUALITY_PROTOCOL, OPTION_PROTOCOL), "Invalid quality smoke protocol")
         require(len(ids) == (4 if smoke else 520), "Invalid quality question count")
         require(
             cfg.get("scoring") == "ceval_option_accuracy",

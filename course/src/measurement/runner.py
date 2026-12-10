@@ -10,7 +10,7 @@ from importlib.metadata import version
 from uuid import uuid4
 
 from .contract import read_config
-from .scoring import QUALITY_INSTRUCTION, QUALITY_PROTOCOL, parse_quality_answer
+from .scoring import OPTION_PROTOCOL, option_token_ids, parse_quality_answer, quality_prompt
 
 MIB = 1024 ** 2
 
@@ -130,6 +130,15 @@ def run(config_path, output_path):
 
         try:
             model, tokenizer, metadata = load_model(cfg)
+            inference_cfg = cfg | {"use_chat_template": True}
+            if cfg.get("quality_protocol") == OPTION_PROTOCOL:
+                ids = option_token_ids(tokenizer)
+                if set(ids).intersection(model.generation_config.eos_token_id
+                                         if isinstance(model.generation_config.eos_token_id, list)
+                                         else [model.generation_config.eos_token_id]):
+                    raise ValueError("An option token is also a model EOS")
+                inference_cfg["allowed_option_token_ids"] = ids
+                common["option_token_ids"] = ids
             common["gpu_name"] = torch.cuda.get_device_name(device)
 
         except Exception as exc:
@@ -156,11 +165,7 @@ def run(config_path, output_path):
 
                     request = Request(
                         item["request_id"],
-                        (
-                            item["prompt"].partition("\n\n")[2].removesuffix("\n答案：")
-                            + QUALITY_INSTRUCTION
-                            if cfg.get("quality_protocol") == QUALITY_PROTOCOL else item["prompt"]
-                        ),
+                        quality_prompt(item["prompt"], cfg.get("quality_protocol")),
                     )
 
                     response = None
@@ -174,7 +179,7 @@ def run(config_path, output_path):
                                 model,
                                 tokenizer,
                                 [request],
-                                cfg | {"use_chat_template": True},
+                                inference_cfg,
                                 cache_enabled=cfg["use_cache"],
                                 batch_size=cfg["batch_size"],
                             ),

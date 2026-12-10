@@ -190,7 +190,7 @@ def _eos_ids(model: Any, tokenizer: Any) -> list[int]:
 
 
 def _generate(model: Any, inputs: dict[str, Any], max_new_tokens: int, cache_enabled: bool,
-              recorder: Any, torch_module: Any):
+              recorder: Any, torch_module: Any, option_ids=None):
     """调用 generate；事件优先用 stopping_criteria，失败则退回 logits_processor。
 
     use_cache 被后端拒绝时**不静默回退**：直接抛 RuntimeError，由上层记为该批失败，
@@ -198,6 +198,8 @@ def _generate(model: Any, inputs: dict[str, Any], max_new_tokens: int, cache_ena
     """
     warnings: list[str] = []
     base: dict[str, Any] = {"max_new_tokens": max_new_tokens, "do_sample": False, "num_beams": 1}
+    if option_ids is not None:
+        base["prefix_allowed_tokens_fn"] = lambda batch_id, input_ids: option_ids
 
     def call(extra: dict[str, Any]):
         try:
@@ -299,7 +301,8 @@ def run_inference(
 
             with torch.inference_mode():
                 output, gen_warnings, used_recorder, accepted = _generate(
-                    model, inputs, limit, cache_enabled, recorder, torch
+                    model, inputs, limit, cache_enabled, recorder, torch,
+                    config.get("allowed_option_token_ids"),
                 )
             warnings.extend(gen_warnings)
             if output.shape[0] != len(chunk):
