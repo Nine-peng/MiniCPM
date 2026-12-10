@@ -32,7 +32,7 @@
   "rss_sampling_interval_ms": 10,
   "pending_agreement": [],
   "capture_events": false,
-  "inference_source_commit": "3ed7508f5da4b19f350f751237f18d5c26d62f53",
+  "inference_source_commit": "1a9fd3e8a0722fe99996ca3e0ca66f4e4a88f7b2",
   "scoring": "ceval_option_accuracy",
   "quality_protocol": "ceval_constrained_option_v3",
   "quality_smoke": true,
