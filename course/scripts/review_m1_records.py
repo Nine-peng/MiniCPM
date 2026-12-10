@@ -50,7 +50,7 @@ def main():
                     "batch_tokens_per_s": "Generated tokens divided by summed synchronized B call times; round requires all calls to succeed.",
                     "peak_rss_mib": "Process RSS sampled periodically; short peaks can be missed.",
                     "peak_cuda_memory": "PyTorch allocator high-water marks, including baseline allocations.",
-                    "token_events": "Host callback before token selection; device completion and token emission are unverified.",
+                    "token_events": "Inspect recorded event_source and boundary: current B CUDA events are after token append; CPU fallbacks are unsynchronized. Diagnostic only until metric contract is accepted.",
                     "cuda_event_elapsed_ms": "Requires matched start/end events, stream and synchronization evidence. No inference from host callbacks.",
                 },
             )
