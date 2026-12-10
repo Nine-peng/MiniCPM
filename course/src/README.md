@@ -37,3 +37,18 @@ print(result.stop_reason, result.generated_tokens, result.ttft_ms, result.decode
 
 事件由一个 `logits_processor` 回调记录，只读 scores、不改变采样；使用
 `capture_events=False` 可关闭。针对性检查见 `course/tests/test_inference_events.py`。
+
+## 组批与长度分桶 `batching/planner.py`（M2 E04/E05）
+
+```python
+from course.src.batching import measure_prompt_lengths, plan_batches, summarize_plan
+
+lengths = measure_prompt_lengths(tokenizer, prompts)          # 与推理同一模板
+plan = plan_batches(lengths, batch_size=2, order="length")    # 或 "original"
+payload = run_inference(model, tokenizer, requests, cfg,
+                        batch_size=2, batch_plan=[[reqs[i].request_id for i in batch] for batch in plan.batches])
+```
+
+- 批次划分只依赖实际输入 token 数；`plan.prepare_ms` 记录测长/排序成本，E05 必须计入端到端。
+- `payload["batches"]` 给出每批成员、padding、批生成 token 数与批耗时；`Result.batch_id` 标记归属。
+- 结果始终按输入顺序返回，分桶只改变执行分组，不改变输出顺序。
