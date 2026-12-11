@@ -31,3 +31,23 @@ if cfg['phase'] == 'M2' and cfg['experiment_id'] == 'E01':
 只运行新增CPU校验测试与历史加载证据核对，没有新增GPU实验。下一步是C完成M2契约/runner接入，A检查新差异和可比条件，做一次必要的小样本联通，再执行INT8/NF4正式性能及质量。旧FP16参考条件满足时复用；否则只补受影响参考。
 
 质量结果必须保留A/B/C/D分布和固定分母；当前v3基线偏向A，不能将格式有效等同于量化质量可接受。质量解释/可接受范围在正式量化测量前登记，不按结果事后挑阈值。
+
+## 2026-12-11：正式运行前的基线匹配检查
+
+新增`course.scripts.check_e01_reference`：只读取E01草案、实际输入字节和已归档M1记录，调用C既有离线校验器检查参考记录，并核对run_id、执行SHA、JSONL哈希及可比配置字段。它不解锁草案、不加载模型、不替代C的M2运行契约，也不证明现场温度/供电/环境或新代码测量路径一致。
+
+在核心仓库根目录使用现有环境，例如：
+
+```powershell
+..\.venv-m0\Scripts\python.exe -B -m course.scripts.check_e01_reference `
+  course/configs/m2-e01-int8.performance.json `
+  ../minicpm-course-docs/data/raw/m1-e00/20261209/performance/records.jsonl
+
+..\.venv-m0\Scripts\python.exe -B -m course.scripts.check_e01_reference `
+  course/configs/m2-e01-int8.quality.json `
+  ../minicpm-course-docs/logs/m1-quality-v3-full/20261210/full520.jsonl
+```
+
+NF4使用相应配置路径。`--output 新文件.json`可保存结果，拒绝覆盖。退出0只表示文件与配置匹配，报告中的execution_authorized_by_this_check始终false。四份当前草案已经检查通过，报告保存在资料logs/m2-e01-reference-check/20261211；无需每次打开项目重复执行，配置或参考有变化时再检查。
+
+新增4项CPU测试通过，覆盖机器/负载/观测差异、错误来源哈希/运行ID、旧质量协议拒绝及不修改草案。没有新增GPU运行；正式E01仍等待C接入和执行前冻结。
