@@ -26,6 +26,10 @@ def validate(path):
         "Incomplete run",
     )
 
+    if rows[0].get("phase") == "M2":
+        from .m2 import analyze
+        return rows[0], analyze(rows)[0]
+
     first, *samples, last = rows
 
     require(
@@ -297,6 +301,10 @@ def describe(values):
 
 
 def summarize(path):
+    rows = read_jsonl(path.read_bytes())
+    if rows and isinstance(rows[0], dict) and rows[0].get("phase") == "M2":
+        from .m2 import analyze
+        return analyze(rows)[1]
     header, samples = validate(path)
     cfg = header["config"]
     purpose = cfg["purpose"]

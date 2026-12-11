@@ -15,7 +15,7 @@ def main():
     try:
         if args.check_config:
             cfg, config_hash, prompts = read_config(args.config)
-            print(f"{cfg['purpose']}: {len(prompts)} prompts, config SHA256={config_hash}")
+            print(f"{cfg['phase']}/{cfg['experiment_id']} {cfg['purpose']}: {len(prompts)} prompts, config SHA256={config_hash}")
             return 0
         if args.output is None:
             parser.error("--output is required for a run")

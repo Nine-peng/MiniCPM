@@ -83,6 +83,15 @@ def measure(call, torch, process, device, interval):
 def run(config_path, output_path):
     cfg, config_hash, prompts = read_config(config_path)
 
+    if cfg["phase"] == "M2":
+        import subprocess
+        from pathlib import Path
+        from .m2 import check_loader, execute
+        root = Path(__file__).resolve().parents[3]
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        if head != cfg["code_commit"]:
+            raise ValueError("M2 code_commit differs from the execution checkout")
+
     import psutil
     import torch
 
@@ -98,8 +107,8 @@ def run(config_path, output_path):
 
     common = dict(
         run_id=uuid4().hex,
-        phase="M1",
-        experiment_id="E00",
+        phase=cfg["phase"],
+        experiment_id=cfg["experiment_id"],
         synthetic=False,
         config=cfg,
         config_sha256=config_hash,
@@ -130,6 +139,8 @@ def run(config_path, output_path):
 
         try:
             model, tokenizer, metadata = load_model(cfg)
+            if cfg["phase"] == "M2":
+                check_loader(cfg, metadata)
             inference_cfg = cfg | {"use_chat_template": True}
             if cfg.get("quality_protocol") == OPTION_PROTOCOL:
                 ids = option_token_ids(tokenizer)
@@ -155,6 +166,14 @@ def run(config_path, output_path):
             metadata=metadata,
             load_wall_ms=(time.perf_counter() - started) * 1000,
         )
+
+        if cfg["phase"] == "M2":
+            def timed(call):
+                return measure(call, torch, psutil.Process(), device,
+                               cfg["rss_sampling_interval_ms"] / 1000)
+
+            return execute(inference_cfg, prompts, model, tokenizer, run_inference,
+                           Request, timed, write, token_diagnostics)
 
         for purpose, rounds in (
             ("warmup", cfg["warmup_runs"]),
