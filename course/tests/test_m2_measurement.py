@@ -66,9 +66,15 @@ class BatchTests(unittest.TestCase):
             return call(), None, dict(call_wall_ms=10, peak_rss_mib=100,
                                       peak_cuda_allocated_mib=2, peak_cuda_reserved_mib=3)
 
-        write(kind="load", status="ok", metadata=dict(precision=cfg["precision"],
-              actual_parameter_devices=[cfg["device"]], quantized_module_count=1,
-              quantization_config=cfg.get("expected_quantization")))
+        metadata = dict(precision=cfg["precision"], actual_parameter_devices=[cfg["device"]])
+        if exp == "E01":
+            metadata.update({k: cfg[k] for k in ("model_id", "model_revision", "tokenizer_revision")})
+            metadata.update(quantization_config=cfg["expected_quantization"],
+                quantized_module_count=1, actual_floating_parameter_dtypes=["torch.float16"],
+                cache_probe=dict(devices=[cfg["device"]], dtypes=["torch.float16"]),
+                quantized_modules=[dict(name="synthetic_linear", type="Linear8bitLt",
+                                        device=cfg["device"], weight_dtype="torch.int8")])
+        write(kind="load", status="ok", metadata=metadata)
         execute(cfg, prompts, None, self.tokenize, infer, self.request, timed, write, lambda r: None)
         return rows
 
@@ -121,3 +127,18 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(report["denominator"], 520)
         self.assertEqual(report["valid_wrong"], 520)
         self.assertEqual(report["option_distribution"]["A"], 520)
+
+
+class IntegratedQualityTests(unittest.TestCase):
+    config = BatchTests.config
+    request = staticmethod(BatchTests.request)
+    tokenize = staticmethod(BatchTests.tokenize)
+    make = BatchTests.make
+    def test_v3_quality_and_actual_module_evidence(self):
+        rows = self.make("E01")
+        report = analyze(rows)[1]
+        self.assertEqual(report["quality"]["denominator"], 520)
+        self.assertEqual(report["quality"]["option_distribution"]["A"], 520)
+        rows[0]["metadata"]["quantized_modules"][0]["device"] = "cpu"
+        with self.assertRaisesRegex(ValueError, "wrong device"):
+            analyze(rows)

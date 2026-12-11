@@ -57,12 +57,9 @@ def check_loader(cfg, metadata):
             and metadata.get("actual_parameter_devices") == [cfg["device"]],
             "Actual precision/device mismatch")
     if cfg["experiment_id"] == "E01":
-        actual = metadata.get("quantization_config") or {}
-        require(metadata.get("quantized_module_count", 0) > 0, "No quantized modules")
-        for key, expected in cfg["expected_quantization"].items():
-            value = actual.get(key, actual.get("_" + key))
-            require(str(value).removeprefix("torch.") == str(expected),
-                    f"Unexpected quantization field {key}")
+        from course.src.quantization.e01 import validate_e01_loading
+        validate_e01_loading(cfg, metadata)
+
 
 
 def prepare(cfg, prompts, tokenizer, request_type):
