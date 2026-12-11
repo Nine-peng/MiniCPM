@@ -9,7 +9,8 @@
     返回原始下标分组；`run_inference` 按分组执行，结果仍按输入顺序返回。
   - `order="original"` 为 E04 的对照（保持输入顺序切批）。
   - `order="length"` 为 E05：按长度降序稳定排序后切批，批内长度接近，padding 更少。
-  - `prepare_ms` 记录测长与排序的耗时，E05 必须把它计入端到端成本。
+  - `plan_batches.prepare_ms` 只记录排序/组批；`prepare_batches` 返回的
+    `prepare_ms` 包含测长与排序/组批。C runner另有覆盖完整准备阶段的外层计时。
 """
 
 from __future__ import annotations
@@ -91,6 +92,16 @@ def measure_prompt_lengths(tokenizer: Any, prompts: Sequence[str],
         ids = encoded["input_ids"] if isinstance(encoded, dict) else encoded.input_ids
         lengths.append(len(ids))
     return lengths
+
+
+def prepare_batches(tokenizer: Any, prompts: Sequence[str], batch_size: int,
+                    order: str = "original", use_chat_template: bool = True) -> BatchPlan:
+    """统一准备入口：prepare_ms覆盖模板、测长、排序和组批，不只覆盖排序。"""
+    started = time.perf_counter()
+    lengths = measure_prompt_lengths(tokenizer, prompts, use_chat_template)
+    plan = plan_batches(lengths, batch_size, order)
+    plan.prepare_ms = (time.perf_counter() - started) * 1000
+    return plan
 
 
 def summarize_plan(plan: BatchPlan) -> dict[str, Any]:

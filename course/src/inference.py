@@ -434,12 +434,26 @@ def run_inference(
                 request_id=chunk[0].request_id, status="error",
                 error=message + "\n" + traceback.format_exc(limit=3),
                 stop_reason="error", finish_reason="error",
+                batch_id=batch_index,
             )
             for req in chunk[1:]:
                 results[req.request_id] = Result(
                     request_id=req.request_id, status="missing", error="同批失败，未取得输出",
                     stop_reason="error", finish_reason="error",
+                    batch_id=batch_index,
                 )
+            batch_records.append({
+                "batch_id": batch_index,
+                "request_ids": [r.request_id for r in chunk],
+                "size": len(chunk),
+                "status": "error",
+                "error": message,
+                "padded_length": None,
+                "padding_tokens": None,
+                "generated_tokens": 0,
+                "batch_elapsed_ms": None,
+                "tokens_per_s": None,
+            })
 
     ordered = [results.get(r.request_id) or Result(r.request_id, "missing", error="无结果") for r in reqs]
     return {
