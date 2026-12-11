@@ -61,6 +61,7 @@ class Result:
     error: str = ""
     elapsed_ms: float = 0.0  # 从进入 run_inference 起的累计值（含之前批次），仅诊断
     batch_elapsed_ms: float = 0.0  # 本批从编码开始到生成结束，仅诊断
+    batch_id: int | None = None  # 所属批次，E04/E05 用于核对分组
     ttft_ms: float | None = None
     request_latency_ms: float | None = None
     decode_tokens_per_s: float | None = None
@@ -228,6 +229,34 @@ def _generate(model: Any, inputs: dict[str, Any], max_new_tokens: int, cache_ena
         return call({"logits_processor": [fallback]}), warnings, fallback, False
 
 
+def _resolve_batches(reqs: list[Request], batch_size: int,
+                     batch_plan: Sequence[Sequence[str]] | None) -> list[list[Request]]:
+    """把显式 batch_plan 解析成 Request 分组；None 时按 batch_size 顺序切分。"""
+    if batch_plan is None:
+        return [reqs[start : start + batch_size] for start in range(0, len(reqs), batch_size)]
+    by_id = {req.request_id: req for req in reqs}
+    groups: list[list[Request]] = []
+    seen: set[str] = set()
+    for ids in batch_plan:
+        chunk: list[Request] = []
+        for request_id in ids:
+            if request_id not in by_id:
+                raise ValueError(f"batch_plan 含未知 request_id：{request_id}")
+            if request_id in seen:
+                raise ValueError(f"batch_plan 重复 request_id：{request_id}")
+            seen.add(request_id)
+            chunk.append(by_id[request_id])
+        if not chunk:
+            raise ValueError("batch_plan 含空批次")
+        if len(chunk) > batch_size:
+            raise ValueError(f"批次 {chunk[0].request_id} 超过 batch_size={batch_size}")
+        groups.append(chunk)
+    missing = [req.request_id for req in reqs if req.request_id not in seen]
+    if missing:
+        raise ValueError(f"batch_plan 缺少请求：{missing}")
+    return groups
+
+
 def run_inference(
     model: Any,
     tokenizer: Any,
@@ -238,10 +267,13 @@ def run_inference(
     batch_size: int = 1,
     capture_events: bool = True,
     event_mode: str = "auto",
+    batch_plan: Sequence[Sequence[str]] | None = None,
 ) -> dict[str, Any]:
     """执行生成并返回配置快照 + 每请求结果（含事件与停止原因）。
 
     event_mode: auto（有 CUDA 用 CUDA Event，否则 CPU 时钟）/ cuda / cpu / off。
+    batch_plan: 显式批次划分（每批是 request_id 列表），用于 E04/E05 的真实组批；
+               为 None 时按 batch_size 顺序切分。结果始终按输入顺序返回。
     """
     call_started = time.perf_counter()
     config = dict(config or {})
@@ -262,14 +294,15 @@ def run_inference(
 
     reqs = _normalize_requests(requests)
     _prepare_tokenizer(tokenizer)
+    groups = _resolve_batches(reqs, batch_size, batch_plan)
     warnings: list[str] = []
     results: dict[str, Result] = {}
     batch_checks: list[dict[str, Any]] = []
+    batch_records: list[dict[str, Any]] = []
     sync_total_ms = 0.0
     actual_source = "none"
 
-    for start in range(0, len(reqs), batch_size):
-        chunk = reqs[start : start + batch_size]
+    for batch_index, chunk in enumerate(groups):
         limits = {r.max_new_tokens or max_new_tokens for r in chunk}
         if len(limits) != 1:
             raise ValueError("同一批次的 max_new_tokens 必须一致")
@@ -372,6 +405,7 @@ def run_inference(
                     error="" if text.strip() else "空输出",
                     elapsed_ms=(time.perf_counter() - call_started) * 1000,
                     batch_elapsed_ms=batch_elapsed_ms,
+                    batch_id=batch_index,
                     ttft_ms=ttft,
                     request_latency_ms=latency,
                     decode_tokens_per_s=decode_tps,
@@ -381,6 +415,18 @@ def run_inference(
                     ],
                     tokenize_ms=tokenize_ms,
                 )
+            batch_generated = sum(results[r.request_id].generated_tokens for r in chunk)
+            batch_records.append({
+                "batch_id": batch_index,
+                "request_ids": [r.request_id for r in chunk],
+                "size": len(chunk),
+                "padded_length": int(inputs["input_ids"].shape[1]),
+                "padding_tokens": int((inputs["attention_mask"] == 0).sum().item()),
+                "generated_tokens": batch_generated,
+                "batch_elapsed_ms": round(batch_elapsed_ms, 3),
+                "tokens_per_s": round(batch_generated * 1000 / batch_elapsed_ms, 3)
+                                if batch_elapsed_ms > 0 else None,
+            })
         except Exception as exc:  # 单批失败不影响其他批
             message = f"{type(exc).__name__}: {exc}"
             warnings.append(f"batch {chunk[0].request_id} 失败：{message}")
@@ -410,5 +456,6 @@ def run_inference(
         "sync_total_ms": round(sync_total_ms, 3),
         "warnings": warnings,
         "batch_checks": batch_checks,
+        "batches": batch_records,
         "results": ordered,
     }
