@@ -70,6 +70,12 @@ def read_config(path):
         timing_boundary="synchronized_b_call",
     )
 
+    if cfg.get("phase") == "M2":
+        from .m2 import check_variant
+        check_variant(cfg)
+        for key in ("phase", "experiment_id", "precision", "use_cache", "batch_size"):
+            del expected[key]
+
     for key, value in expected.items():
         require(
             type(cfg.get(key)) is type(value) and cfg[key] == value,
@@ -88,7 +94,7 @@ def read_config(path):
 
     require(
         re.fullmatch(r"cuda:[0-9]+", cfg["device"]) is not None,
-        "E00 requires an explicit CUDA device",
+        "Measurement requires an explicit CUDA device",
     )
 
     for key in ("code_commit", "model_revision", "tokenizer_revision"):
