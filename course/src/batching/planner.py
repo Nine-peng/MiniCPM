@@ -25,7 +25,13 @@ class BatchPlan:
     batch_size: int
     batches: list[list[int]] = field(default_factory=list)
     lengths: list[int] = field(default_factory=list)
-    prepare_ms: float = 0.0
+    measure_ms: float = 0.0  # 测长（tokenizer + 模板）耗时
+    plan_ms: float = 0.0  # 排序与切批耗时
+
+    @property
+    def prepare_ms(self) -> float:
+        """完整准备成本 = 测长 + 排序组批，E05 必须整段计入端到端。"""
+        return self.measure_ms + self.plan_ms
 
     @property
     def padding_tokens(self) -> int:
@@ -66,9 +72,8 @@ def plan_batches(lengths: Sequence[int], batch_size: int, order: str = "original
         batch_size=batch_size,
         batches=batches,
         lengths=values,
-        prepare_ms=(time.perf_counter() - started) * 1000,
+        plan_ms=(time.perf_counter() - started) * 1000,
     )
-
 
 def measure_prompt_lengths(tokenizer: Any, prompts: Sequence[str],
                            use_chat_template: bool = True) -> list[int]:
@@ -93,6 +98,21 @@ def measure_prompt_lengths(tokenizer: Any, prompts: Sequence[str],
     return lengths
 
 
+def prepare_plan(tokenizer: Any, prompts: Sequence[str], batch_size: int,
+                 order: str = "original", use_chat_template: bool = True) -> BatchPlan:
+    """完整准备阶段：测长 + 排序组批，并把两段耗时分别记录。
+
+    `plan.prepare_ms` = `measure_ms` + `plan_ms`，C 可以直接用它做 E05 的端到端成本，
+    也可以按字段分开核对，避免只算排序而漏掉测长。
+    """
+    started = time.perf_counter()
+    lengths = measure_prompt_lengths(tokenizer, prompts, use_chat_template=use_chat_template)
+    measure_ms = (time.perf_counter() - started) * 1000
+    plan = plan_batches(lengths, batch_size, order)
+    plan.measure_ms = measure_ms
+    return plan
+
+
 def summarize_plan(plan: BatchPlan) -> dict[str, Any]:
     """给 C 的记录字段：批次成员、padding 与准备成本。"""
     return {
@@ -101,6 +121,8 @@ def summarize_plan(plan: BatchPlan) -> dict[str, Any]:
         "batch_count": len(plan.batches),
         "padding_tokens": plan.padding_tokens,
         "padding_ratio": round(plan.padding_ratio, 6),
+        "measure_ms": round(plan.measure_ms, 3),
+        "plan_ms": round(plan.plan_ms, 3),
         "prepare_ms": round(plan.prepare_ms, 3),
         "batches": [
             {

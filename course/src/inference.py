@@ -305,8 +305,8 @@ def run_inference(
         if len(limits) != 1:
             raise ValueError("同一批次的 max_new_tokens 必须一致")
         limit = limits.pop()
+        batch_started = time.perf_counter()
         try:
-            batch_started = time.perf_counter()
             encode_started = time.perf_counter()
             inputs = _encode(tokenizer, texts := [r.prompt for r in chunk], use_chat_template)
             inputs = inputs.to(model.device)
@@ -423,19 +423,36 @@ def run_inference(
                 "batch_elapsed_ms": round(batch_elapsed_ms, 3),
                 "tokens_per_s": round(batch_generated * 1000 / batch_elapsed_ms, 3)
                                 if batch_elapsed_ms > 0 else None,
+                "status": "ok",
+                "error": None,
             })
         except Exception as exc:  # 单批失败不影响其他批
             message = f"{type(exc).__name__}: {exc}"
             warnings.append(f"batch {chunk[0].request_id} 失败：{message}")
+            failed_elapsed_ms = (time.perf_counter() - batch_started) * 1000
+            batch_records.append({
+                "batch_id": batch_index,
+                "request_ids": [r.request_id for r in chunk],
+                "size": len(chunk),
+                "padded_length": None,
+                "padding_tokens": None,
+                "generated_tokens": 0,
+                "batch_elapsed_ms": round(failed_elapsed_ms, 3),
+                "tokens_per_s": None,  # 失败批次不计算吞吐
+                "status": "error",
+                "error": message,
+            })
             results[chunk[0].request_id] = Result(
                 request_id=chunk[0].request_id, status="error",
                 error=message + "\n" + traceback.format_exc(limit=3),
                 stop_reason="error", finish_reason="error",
+                batch_id=batch_index, batch_elapsed_ms=failed_elapsed_ms,
             )
             for req in chunk[1:]:
                 results[req.request_id] = Result(
                     request_id=req.request_id, status="missing", error="同批失败，未取得输出",
                     stop_reason="error", finish_reason="error",
+                    batch_id=batch_index, batch_elapsed_ms=failed_elapsed_ms,
                 )
 
     ordered = [results.get(r.request_id) or Result(r.request_id, "missing", error="无结果") for r in reqs]

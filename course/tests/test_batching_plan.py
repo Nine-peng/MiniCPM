@@ -8,7 +8,12 @@
 
 import unittest
 
-from course.src.batching import measure_prompt_lengths, plan_batches, summarize_plan
+from course.src.batching import (
+    measure_prompt_lengths,
+    plan_batches,
+    prepare_plan,
+    summarize_plan,
+)
 from course.src.inference import Request, run_inference
 from course.tests.test_inference_events import FakeModel, FakeTokenizer
 
@@ -53,6 +58,17 @@ class PlanTests(unittest.TestCase):
         tokenizer = _LengthTokenizer()
         lengths = measure_prompt_lengths(tokenizer, ["a", "bb"], use_chat_template=True)
         self.assertEqual(lengths, [2, 3])  # 模板给每个 prompt 加 1 个 token
+
+    def test_prepare_plan_counts_measurement_cost(self):
+        plan = prepare_plan(_LengthTokenizer(), ["a", "bb"], batch_size=2, order="length")
+        self.assertGreaterEqual(plan.measure_ms, 0)
+        self.assertGreaterEqual(plan.plan_ms, 0)
+        self.assertAlmostEqual(plan.prepare_ms, plan.measure_ms + plan.plan_ms)
+        summary = summarize_plan(plan)
+        self.assertIn("measure_ms", summary)
+        self.assertIn("plan_ms", summary)
+        self.assertAlmostEqual(summary["prepare_ms"],
+                               round(plan.measure_ms + plan.plan_ms, 3), places=3)
 
 
 class _LengthTokenizer:
@@ -108,6 +124,36 @@ class BatchPlanExecutionTests(unittest.TestCase):
                           [Request("a", "hi"), Request("b", "x")],
                           config={"max_new_tokens": 4}, batch_size=1,
                           batch_plan=[["a", "b"]])
+
+    def test_failed_batch_keeps_members_id_and_error(self):
+        model = FakeModel([[2]], fail_on_call=1)
+        payload = run_inference(model, FakeTokenizer([3]), [Request("a", "hi")],
+                                config={"max_new_tokens": 4}, batch_size=2)
+        self.assertEqual(len(payload["batches"]), 1)
+        record = payload["batches"][0]
+        self.assertEqual(record["batch_id"], 0)
+        self.assertEqual(record["request_ids"], ["a"])
+        self.assertEqual(record["status"], "error")
+        self.assertIsNone(record["tokens_per_s"])  # 失败批次不计算吞吐
+        self.assertTrue(record["error"])
+        result = payload["results"][0]
+        self.assertEqual(result.batch_id, 0)
+        self.assertEqual(result.status, "error")
+
+    def test_partial_failure_keeps_both_batch_ids(self):
+        model = FakeModel([[5, 2], [7, 2]], fail_on_call=2)
+        payload = run_inference(
+            model, FakeTokenizer([3, 3]),
+            [Request("a", "hi"), Request("b", "x")],
+            config={"max_new_tokens": 4}, batch_size=1,
+        )
+        self.assertEqual([b["status"] for b in payload["batches"]], ["ok", "error"])
+        self.assertEqual([b["batch_id"] for b in payload["batches"]], [0, 1])
+        self.assertIsNotNone(payload["batches"][0]["tokens_per_s"])
+        self.assertIsNone(payload["batches"][1]["tokens_per_s"])
+        self.assertEqual([r.batch_id for r in payload["results"]], [0, 1])
+        self.assertEqual(payload["results"][0].status, "ok")
+        self.assertEqual(payload["results"][1].status, "error")
 
 
 if __name__ == "__main__":

@@ -53,12 +53,14 @@ class FakeTokenizer:
 class FakeModel:
     """按计划逐 token 输出；plan 用完后补 EOS，模拟每条请求独立结束。"""
 
-    def __init__(self, plans, eos_id=2, reject_stopping=False, reject_use_cache=False):
+    def __init__(self, plans, eos_id=2, reject_stopping=False, reject_use_cache=False,
+                 fail_on_call=None):
         self.device = torch.device("cpu")
         self.plans = plans
         self.eos_id = eos_id
         self.reject_stopping = reject_stopping
         self.reject_use_cache = reject_use_cache
+        self.fail_on_call = fail_on_call
         self.generation_config = SimpleNamespace(eos_token_id=eos_id)
         self.last_use_cache = None
         self.criteria_calls = 0
@@ -72,6 +74,8 @@ class FakeModel:
         if self.reject_stopping and stopping_criteria:
             raise TypeError("generate() got an unexpected keyword argument 'stopping_criteria'")
         self.generate_calls += 1
+        if self.fail_on_call and self.generate_calls == self.fail_on_call:
+            raise RuntimeError("synthetic generate failure")
         self.last_use_cache = use_cache
         criteria = stopping_criteria[0] if stopping_criteria else None
         processor = logits_processor[0] if logits_processor else None

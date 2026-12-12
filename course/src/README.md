@@ -41,14 +41,14 @@ print(result.stop_reason, result.generated_tokens, result.ttft_ms, result.decode
 ## 组批与长度分桶 `batching/planner.py`（M2 E04/E05）
 
 ```python
-from course.src.batching import measure_prompt_lengths, plan_batches, summarize_plan
+from course.src.batching import measure_prompt_lengths, plan_batches, prepare_plan
 
-lengths = measure_prompt_lengths(tokenizer, prompts)          # 与推理同一模板
-plan = plan_batches(lengths, batch_size=2, order="length")    # 或 "original"
+plan = prepare_plan(tokenizer, prompts, batch_size=2, order="length")  # 测长 + 组批，成本分两段记录
 payload = run_inference(model, tokenizer, requests, cfg,
                         batch_size=2, batch_plan=[[reqs[i].request_id for i in batch] for batch in plan.batches])
 ```
 
-- 批次划分只依赖实际输入 token 数；`plan.prepare_ms` 记录测长/排序成本，E05 必须计入端到端。
-- `payload["batches"]` 给出每批成员、padding、批生成 token 数与批耗时；`Result.batch_id` 标记归属。
-- 结果始终按输入顺序返回，分桶只改变执行分组，不改变输出顺序。
+- `plan.measure_ms` / `plan.plan_ms` / `plan.prepare_ms`（= 两者之和）：E05 必须把完整准备成本计入端到端。
+- `payload["batches"]` 每批一条记录：成员、`padded_length`、`padding_tokens`、批生成 token 数、`batch_elapsed_ms`、`tokens_per_s`、`status`/`error`。
+- 失败批次也保留记录：`batch_id`、成员、错误，`tokens_per_s=None`；同批请求的 `batch_id` 仍标记归属，不丢样本。
+- `Result.batch_id` 标记请求所属批次；结果始终按输入顺序返回，分桶只改变执行分组。
