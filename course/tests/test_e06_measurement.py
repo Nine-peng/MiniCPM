@@ -2,13 +2,33 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+import tempfile
 from unittest.mock import patch
 
 from course.src.measurement.m2 import analyze, check_variant, execute
 from course.scripts.compare_e06 import compare
+from course.src.measurement.contract import read_config, digest
 
 
 class E06Tests(unittest.TestCase):
+    def test_smoke_passes_full_config_reader_without_relaxing_formal_runs(self):
+        for purpose, count in (("performance", 3), ("quality", 4)):
+            cfg = self.config(purpose)
+            source = Path("course/configs") / cfg["prompts_path"]
+            raw = b"\n".join(source.read_bytes().splitlines()[:count]) + b"\n"
+            cfg.update(run_scope="smoke", expected_samples=count, warmup_runs=0,
+                       repeat_runs=1, prompts_path="inputs.jsonl", prompts_sha256=digest(raw))
+            with tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp)
+                (folder / "inputs.jsonl").write_bytes(raw)
+                config = folder / "config.json"
+                config.write_text(json.dumps(cfg), encoding="utf-8")
+                self.assertEqual(len(read_config(config)[2]), count)
+                cfg["run_scope"] = "formal"
+                config.write_text(json.dumps(cfg), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    read_config(config)
+
     def config(self, purpose):
         path = Path("course/configs") / f"m3-e06-nf4-batch2.{purpose}.json"
         return json.loads(path.read_bytes()) | dict(status="frozen", code_commit="a"*40, pending_agreement=[])

@@ -104,9 +104,10 @@ def read_config(path):
             f"{key} must be a full SHA",
         )
 
+    combo_smoke = cfg.get("phase") == "M3" and cfg.get("run_scope") == "smoke"
     for key, minimum in (
-        ("warmup_runs", 2 if purpose == "performance" else 0),
-        ("repeat_runs", 5 if purpose == "performance" else 1),
+        ("warmup_runs", 2 if purpose == "performance" and not combo_smoke else 0),
+        ("repeat_runs", 5 if purpose == "performance" and not combo_smoke else 1),
         ("seed", 0),
         ("max_new_tokens", 1),
         ("torch_threads", 1),
