@@ -70,7 +70,7 @@ def read_config(path):
         timing_boundary="synchronized_b_call",
     )
 
-    if cfg.get("phase") == "M2":
+    if cfg.get("phase") in ("M2", "M3"):
         from .m2 import check_variant
         check_variant(cfg)
         for key in ("phase", "experiment_id", "precision", "use_cache", "batch_size"):
@@ -166,6 +166,9 @@ def read_config(path):
         "performance": 96,
         "quality": 4 if smoke else 520,
     }
+
+    if cfg.get("phase") == "M3" and cfg.get("run_scope") == "smoke":
+        expected_counts[purpose] = 3 if purpose == "performance" else 4
 
     if purpose in expected_counts:
         require(

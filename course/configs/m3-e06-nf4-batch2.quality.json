@@ -31,7 +31,6 @@
   "torch_threads": 1,
   "rss_sampling_interval_ms": 10,
   "pending_agreement": [
-    "C integrates M3/E06 contract and calls validate_e06_loading",
     "A reviews B/C changes, actual environment and freezes execution commit",
     "One new combination validation before formal runs"
   ],
@@ -52,5 +51,11 @@
   "baseline_run_id": "7e6994bf4f004a3fa66099c748d1f390",
   "baseline_code_commit": "861b625f42270c82cd1b99696a46f5b81782750b",
   "baseline_records_sha256": "20e93b81f99a98ff0c5c405e9d26390be4a5c70651a180696374e5389f3ad631",
-  "order": "original"
+  "order": "original",
+  "run_scope": "formal",
+  "quality_acceptance": {
+    "min_correct": 123,
+    "max_invalid": 0,
+    "max_failures": 0
+  }
 }

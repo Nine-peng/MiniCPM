@@ -19,8 +19,11 @@ VARIANTS = {
 
 def check_variant(cfg):
     exp = cfg.get("experiment_id")
-    require(cfg.get("phase") == "M2" and exp in VARIANTS, "Unknown M2 experiment")
-    variable, precisions, cache, sizes, order = VARIANTS[exp]
+    combo = cfg.get("phase") == "M3"
+    require((combo and exp == "E06") or (cfg.get("phase") == "M2" and exp in VARIANTS),
+            "Unknown batched experiment")
+    variant = ("quantization_and_batching", ("nf4",), True, (2,), "original") if combo else VARIANTS[exp]
+    variable, precisions, cache, sizes, order = variant
     require(cfg.get("status") == "frozen" and not cfg.get("pending_agreement"),
             "Unapproved M2 configuration")
     require(cfg.get("precision") in precisions and cfg.get("use_cache") is cache
@@ -34,17 +37,27 @@ def check_variant(cfg):
         require(re.fullmatch(f"[0-9a-f]{{{length}}}", str(cfg.get(key))), f"Invalid {key}")
     quality = cfg.get("purpose") == "quality"
     if quality:
-        require(exp == "E01" and cfg.get("quality_protocol") == OPTION_PROTOCOL
+        require(exp in ("E01", "E06") and cfg.get("quality_protocol") == OPTION_PROTOCOL
                 and cfg.get("scoring") == "ceval_option_accuracy"
                 and not cfg.get("quality_smoke") and cfg.get("capture_events") is False,
-                "Expected full E01 v3 quality")
+                "Expected v3 quality")
     else:
         require(cfg.get("purpose") == "performance" and not cfg.get("quality_protocol"),
                 "Expected M2 performance")
     expected = (520, 1, 0, 1) if quality else (96, 64, 2, 5)
+    if combo:
+        require(cfg.get("order") == "original" and cfg.get("run_scope") in ("formal", "smoke"),
+                "Expected explicit E06 order and run scope")
+        require(cfg.get("capture_events") is (not quality)
+                and cfg.get("event_mode", "auto") == "auto", "Invalid E06 event policy")
+        if cfg["run_scope"] == "smoke":
+            expected = (4, 1, 0, 1) if quality else (3, 64, 0, 1)
+        elif quality:
+            require(cfg.get("quality_acceptance") == {"min_correct": 123, "max_invalid": 0, "max_failures": 0},
+                    "Missing formal quality acceptance criteria")
     for key, value in zip(("expected_samples", "max_new_tokens", "warmup_runs", "repeat_runs"), expected):
         require(type(cfg.get(key)) is int and cfg[key] == value, f"Invalid {key}")
-    if exp == "E01":
+    if exp in ("E01", "E06"):
         expected_quant = cfg.get("expected_quantization")
         require(isinstance(expected_quant, dict)
                 and expected_quant.get("load_in_8bit") is (cfg["precision"] == "int8")
@@ -56,7 +69,10 @@ def check_loader(cfg, metadata):
     require(metadata.get("precision") == cfg["precision"]
             and metadata.get("actual_parameter_devices") == [cfg["device"]],
             "Actual precision/device mismatch")
-    if cfg["experiment_id"] == "E01":
+    if cfg["experiment_id"] == "E06":
+        from course.src.quantization.e06 import validate_e06_loading
+        validate_e06_loading(cfg, metadata)
+    elif cfg["experiment_id"] == "E01":
         from course.src.quantization.e01 import validate_e01_loading
         validate_e01_loading(cfg, metadata)
 
@@ -170,7 +186,7 @@ def analyze(rows):
     cfg = first["config"]
     check_variant(cfg)
     require(first["kind"] == "load" and first["status"] == "ok" and last["kind"] == "complete",
-            "Incomplete M2 run")
+            "Incomplete batched run")
     check_loader(cfg, first["metadata"])
     ids = last["request_ids"]
     require(len(ids) == len(set(ids)) == cfg["expected_samples"], "Invalid request manifest")
@@ -281,9 +297,10 @@ def analyze(rows):
     if cfg["purpose"] == "quality":
         correct = sum(row["score"] for row in samples)
         counts = Counter(row["prediction_option"] for row in samples)
-        quality = dict(denominator=520, correct=correct, accuracy=correct/520,
+        denominator = cfg["expected_samples"]
+        quality = dict(denominator=denominator, correct=correct, accuracy=correct/denominator,
                        failures=failures, invalid_outputs=counts[None]-failures,
-                       valid_wrong=520-counts[None]-correct,
+                       valid_wrong=denominator-counts[None]-correct,
                        option_distribution={k: counts[k] for k in "ABCD"})
     return samples, dict(run_id=first["run_id"], config=cfg, config_sha256=first["config_sha256"],
                          synthetic=first["synthetic"], status=last["status"], failures=failures,
