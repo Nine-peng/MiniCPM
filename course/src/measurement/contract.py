@@ -70,7 +70,7 @@ def read_config(path):
         timing_boundary="synchronized_b_call",
     )
 
-    if cfg.get("phase") == "M2":
+    if cfg.get("phase") in ("M2", "M3"):
         from .m2 import check_variant
         check_variant(cfg)
         for key in ("phase", "experiment_id", "precision", "use_cache", "batch_size"):
@@ -104,9 +104,10 @@ def read_config(path):
             f"{key} must be a full SHA",
         )
 
+    combo_smoke = cfg.get("phase") == "M3" and cfg.get("run_scope") == "smoke"
     for key, minimum in (
-        ("warmup_runs", 2 if purpose == "performance" else 0),
-        ("repeat_runs", 5 if purpose == "performance" else 1),
+        ("warmup_runs", 2 if purpose == "performance" and not combo_smoke else 0),
+        ("repeat_runs", 5 if purpose == "performance" and not combo_smoke else 1),
         ("seed", 0),
         ("max_new_tokens", 1),
         ("torch_threads", 1),
@@ -166,6 +167,9 @@ def read_config(path):
         "performance": 96,
         "quality": 4 if smoke else 520,
     }
+
+    if cfg.get("phase") == "M3" and cfg.get("run_scope") == "smoke":
+        expected_counts[purpose] = 3 if purpose == "performance" else 4
 
     if purpose in expected_counts:
         require(
